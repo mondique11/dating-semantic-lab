@@ -13,6 +13,7 @@ from engine import (
 
 
 COLUMN_HELP = {
+    'Причина виключення': 'Тема запиту, через яку його винесено в мінус-слова.',
     'Keyword': 'Пошуковий запит із Google Keyword Planner.',
     'Інтент': 'Загальна мета пошуку. Наприклад, знайти знайомства або конкретний сервіс конкурента.',
     'Група': 'Спільна тема запитів, наприклад локальні знайомства.',
@@ -276,11 +277,11 @@ with st.sidebar:
     if not sum(weights.values()):
         st.warning('Встановіть хоча б одну ненульову вагу.')
 
-overview, editing, analysis, ads = st.tabs(
-    ['Огляд', 'Редагування груп', 'Аналітика', 'Заголовки'],
+overview, editing, analysis, ads, negatives_tab = st.tabs(
+    ['Огляд', 'Редагування груп', 'Аналітика', 'Заголовки', 'Мінус-слова'],
 )
 with editing:
-    st.caption('Зміни діють у поточній сесії та потрапляють до Excel.')
+    st.caption('Зміни діють у поточній сесії та потрапляють до Excel. Щоб виключити запит, виберіть інтент «На перевірку або виключення».')
     editable = [*HIERARCHY, 'Ціновий інтент']
     assignments = st.data_editor(
         original[['Keyword', *editable]], disabled=['Keyword'], hide_index=True,
@@ -303,6 +304,32 @@ with editing:
     for label in editable:
         values = assignments[label].astype('string').str.strip()
         data[label] = values.mask(values.eq('')).fillna(original[label])
+
+excluded = data['Інтент'].eq('На перевірку або виключення')
+negative_words = (
+    data.loc[excluded, ['Keyword', 'Група']]
+    .rename(columns={'Група': 'Причина виключення'})
+    .sort_values(['Причина виключення', 'Keyword'], ignore_index=True)
+)
+data = data.loc[~excluded]
+
+with negatives_tab:
+    st.caption(f'Виключено з аналізу: {len(negative_words)} запитів.')
+    if negative_words.empty:
+        st.info('У цьому файлі немає запитів, позначених як мінус-слова.')
+    else:
+        show_table(negative_words)
+
+if data.empty:
+    with overview:
+        st.info('Усі запити виключено з аналізу. Перегляньте їх у вкладці «Мінус-слова».')
+        st.download_button(
+            'Завантажити Excel', workbook({'Мінус-слова': negative_words}),
+            'dating-semantic-lab.xlsx',
+            mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+    show_footer()
+    st.stop()
 
 with overview:
     left, middle, right = st.columns(3)
@@ -386,6 +413,7 @@ with ads:
 with overview:
     sheets = {
         'Ключові слова': data,
+        'Мінус-слова': negative_words,
         **{level: summarize(data, months, index, weights, coverage)
            for index, level in enumerate(HIERARCHY, 1)},
         **patterns,

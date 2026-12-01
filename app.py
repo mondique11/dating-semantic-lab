@@ -333,16 +333,30 @@ if original is None:
     st.stop()
 dataset_id = sha256(content).hexdigest()
 
+minimum_coverage_key = 'score-minimum-coverage'
+score_defaults = {**SCORE_WEIGHTS, minimum_coverage_key: 50}
+
+
+def reset_score_settings():
+    st.session_state.update(score_defaults)
+
+
 with st.sidebar:
     st.header('Opportunity Score')
+    for key, value in score_defaults.items():
+        st.session_state.setdefault(key, value)
     weights = {
-        metric: st.slider(label, 0, 100, weight, key=metric)
+        metric: st.slider(f'{label} · типово {weight}', 0, 100, key=metric)
         for (metric, weight), label in zip(
             SCORE_WEIGHTS.items(),
             ['Попит', 'Низька ставка', 'Зростання', 'Низька конкуренція', 'Менша частка Free'],
         )
     }
-    coverage = st.slider('Мінімальне покриття ставок, %', 0, 100, 50)
+    coverage = st.slider(
+        'Мінімальне покриття ставок · типово 50%', 0, 100,
+        key=minimum_coverage_key,
+    )
+    st.button('Відновити типові налаштування', on_click=reset_score_settings)
     if not sum(weights.values()):
         st.warning('Встановіть хоча б одну ненульову вагу.')
 

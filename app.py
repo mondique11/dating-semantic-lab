@@ -93,9 +93,9 @@ def show_group_card(data, summary, levels, weights, coverage):
     demand, scoring = st.columns(2)
     with demand:
         st.markdown('**Що формує попит**')
+        show_table(top.round(1))
         if volume > 0:
             st.caption(f'Ці запити формують {top[V].sum() / volume:.1%} попиту групи.')
-        show_table(top.round(1))
     with scoring:
         st.markdown('**З чого складається Score**')
         if pd.notna(stats['Score']):

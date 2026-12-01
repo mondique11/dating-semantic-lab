@@ -25,6 +25,10 @@ COLUMN_HELP = {
     C: 'Індекс конкуренції рекламодавців від 0 до 100.',
     L: 'Нижня оцінка ставки для показу у верхній частині сторінки.',
     H: 'Верхня оцінка ставки для показу у верхній частині сторінки.',
+    'Частка попиту, %': 'Частка сумарного попиту вибраної групи, яку формує цей запит.',
+    'Фактор': 'Показник, який враховується в Opportunity Score.',
+    'Внесок, бали': 'Фактичні бали фактора в рейтингу вибраної групи.',
+    'Максимум, бали': 'Найбільший можливий внесок фактора за поточних ваг.',
     'Ключі': 'Кількість ключових слів у групі.',
     'Попит': 'Сума середніх місячних обсягів запитів у групі. Близькі варіанти можуть ділити один обсяг.',
     'Ставка low': 'Нижні оцінки ставок, зважені за місячним попитом. Пропуски виключено.',
@@ -59,6 +63,82 @@ def column_help(columns):
 
 def show_table(data):
     st.dataframe(data, hide_index=True, column_config=column_help(data.columns))
+
+
+def show_group_card(data, summary, levels, weights, coverage):
+    st.subheader('Картка групи')
+    clusters = list(summary[levels].itertuples(index=False, name=None))
+    cluster = st.selectbox('Група для детального перегляду', clusters, format_func=' / '.join)
+    labels = pd.Series(cluster, index=levels)
+    matching = data[data[levels].eq(labels).all(axis=1)]
+    stats = summary.loc[summary[levels].eq(labels).all(axis=1)].iloc[0]
+
+    def format_metric(value, spec):
+        return format(value, spec) if pd.notna(value) else '—'
+
+    row = st.columns(3)
+    row[0].metric('Ключові слова', int(stats['Ключі']))
+    row[1].metric('Місячний попит', format_metric(stats['Попит'], ',.0f'))
+    row[2].metric('Зміна попиту за 3 місяці', format_metric(stats['3M %'], '+.1f') + '%' if pd.notna(stats['3M %']) else '—')
+    row = st.columns(3)
+    currencies = matching['Currency'].dropna().unique() if 'Currency' in matching else []
+    bid_label = f'Верхня ставка, {currencies[0]}' if len(currencies) == 1 else 'Верхня ставка'
+    row[0].metric(bid_label, format_metric(stats['Ставка high'], '.2f'))
+    row[1].metric('Частка Free', f"{stats['Free %']:.1f}%")
+    row[2].metric('Opportunity Score', format_metric(stats['Score'], '.1f'))
+
+    top = matching[['Keyword', V]].nlargest(5, V).copy()
+    volume = stats['Попит']
+    top['Частка попиту, %'] = top[V].div(volume).mul(100) if volume > 0 else float('nan')
+    demand, scoring = st.columns(2)
+    with demand:
+        st.markdown('**Що формує попит**')
+        if volume > 0:
+            st.caption(f'Ці запити формують {top[V].sum() / volume:.1%} попиту групи.')
+        show_table(top.round(1))
+    with scoring:
+        st.markdown('**З чого складається Score**')
+        if pd.notna(stats['Score']):
+            total_weight = sum(weights.values())
+            contributions = pd.DataFrame({
+                'Фактор': ['Попит', 'Низька ставка', 'Зростання', 'Низька конкуренція', 'Менша частка Free'],
+                'Внесок, бали': [stats[f'Бали · {factor}'] for factor in weights],
+                'Максимум, бали': [100 * value / total_weight for value in weights.values()],
+            })
+            show_table(contributions.round(1))
+        elif not sum(weights.values()):
+            st.caption('Усі ваги дорівнюють нулю. Змініть їх у бічній панелі.')
+        elif pd.isna(stats['Ставка high']) or stats['Покриття ставок %'] < coverage:
+            st.caption(f"Недостатньо даних про ставки. Покриття групи — {stats['Покриття ставок %']:.0f}%.")
+        else:
+            st.caption('Для цього типу запитів рейтинг не розраховується.')
+
+    if stats['Інтент'] == 'Пошук знайомств' and matching['Підгрупа'].eq('Поруч зі мною').any():
+        nearby = matching['Підгрупа'].eq('Поруч зі мною').sum()
+        hypothesis = (
+            f'Виділити {nearby} локальних запитів із наміром знайти знайомства поруч '
+            'в окрему групу оголошень та порівняти вартість цільової реєстрації '
+            'з іншими запитами про локальні знайомства.'
+        )
+    elif stats['Інтент'] == 'Пошук знайомств' and stats['Free %'] >= 50:
+        hypothesis = (
+            'Тестувати Free-запити окремо. Порівняти вартість цільової реєстрації '
+            'та частку покупців кредитів із запитами, де ціна не уточнена.'
+        )
+    elif stats['Інтент'] == 'Пошук знайомств':
+        hypothesis = (
+            'Почати з найпопулярніших релевантних запитів у картці, '
+            'підготувати оголошення під їхню тему та виміряти вартість цільової реєстрації.'
+        )
+    elif stats['Група'] == 'Бренди: альтернативи':
+        hypothesis = (
+            'Виділити запити про альтернативи конкурентам в окремий тест. '
+            'Порівняти вартість цільової реєстрації з небрендовою семантикою.'
+        )
+    else:
+        hypothesis = 'Переглянути ключі вручну перед включенням до тесту пошукової кампанії.'
+    st.markdown('**Гіпотеза для тесту**')
+    st.write(hypothesis)
 
 
 @st.cache_data(show_spinner=False)
@@ -140,6 +220,9 @@ with overview:
                      format_func=lambda value: HIERARCHY[value - 1])
     summary = summarize(data, months, depth, weights, coverage)
     show_table(summary.round(2))
+    card_depth = max(2, depth)
+    card_summary = summary if card_depth == depth else summarize(data, months, card_depth, weights, coverage)
+    show_group_card(data, card_summary, HIERARCHY[:card_depth], weights, coverage)
     selected_groups = st.multiselect('Переглянути ключові слова за темами', sorted(data['Група'].unique()))
     if selected_groups:
         show_table(data[data['Група'].isin(selected_groups)])

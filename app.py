@@ -6,9 +6,59 @@ import pandas as pd
 import streamlit as st
 
 from engine import (
-    EXCLUDE, HIERARCHY, SCORE_WEIGHTS, V, ai_headlines, find_patterns, headlines, load,
+    C, EXCLUDE, H, HIERARCHY, L, SCORE_WEIGHTS, V, Y, ai_headlines, find_patterns, headlines, load,
     segment, summarize, workbook,
 )
+
+
+COLUMN_HELP = {
+    'Keyword': 'Пошуковий запит із Google Keyword Planner.',
+    'Інтент': 'Загальна мета пошуку. Наприклад, знайти знайомства або конкретний сервіс конкурента.',
+    'Група': 'Спільна тема запитів, наприклад локальні знайомства.',
+    'Підгрупа': 'Уточнення всередині теми, наприклад пошук сайту або застосунку.',
+    'Ціновий інтент': 'Free — запит про безкоштовний варіант. Paid — явна згадка оплати. Unspecified — ціна не уточнена.',
+    'Currency': 'Валюта оцінок ставок у вихідному експорті.',
+    V: 'Середня місячна кількість пошуків за даними Keyword Planner.',
+    'Three month change': 'Зміна попиту між останнім місяцем і місяцем за три місяці до нього. 0,25 означає +25%.',
+    Y: 'Зміна попиту проти того самого місяця торік. 0,25 означає +25%.',
+    'Competition': 'Рівень конкуренції за запит за оцінкою Google: Low, Medium або High.',
+    C: 'Індекс конкуренції рекламодавців від 0 до 100.',
+    L: 'Нижня оцінка ставки для показу у верхній частині сторінки.',
+    H: 'Верхня оцінка ставки для показу у верхній частині сторінки.',
+    'Ключі': 'Кількість ключових слів у групі.',
+    'Попит': 'Сума середніх місячних обсягів запитів у групі. Близькі варіанти можуть ділити один обсяг.',
+    'Ставка low': 'Нижні оцінки ставок, зважені за місячним попитом. Пропуски виключено.',
+    'Ставка high': 'Верхні оцінки ставок, зважені за місячним попитом. Пропуски виключено.',
+    'Конкуренція': 'Середній індекс конкуренції, зважений за місячним попитом.',
+    '3M %': 'Зміна сумарного попиту групи проти місяця за три місяці до останнього.',
+    'YoY % (зваж.)': 'Зміна рік до року за окремими запитами, зважена за місячним попитом.',
+    'Пік': 'Місяць найбільшого сумарного попиту групи.',
+    'Сезонність': 'Піковий місячний попит, поділений на середній. 1,5 означає пік на 50% вище середнього.',
+    'Покриття ставок %': 'Частка запитів у групі, для яких є обидві оцінки ставок.',
+    'Free %': 'Частка місячного попиту групи, що припадає на запити з інтентом Free.',
+    'Score': 'Рейтинг можливості від 0 до 100. Складається з балів факторів за вибраними вагами.',
+    'Headline': 'Варіант рекламного заголовка англійською.',
+    'Символів': 'Довжина заголовка з пробілами. Ліміт — 30 символів.',
+}
+
+
+def column_help(columns):
+    config = {}
+    for name in columns:
+        description = COLUMN_HELP.get(name)
+        if name.startswith('Searches:'):
+            month = name.split(':', 1)[1].strip()
+            description = f'Оцінка кількості пошуків за {month}. У тестовому файлі 0 означає менше ніж 10.'
+        if name.startswith('Бали · '):
+            factor = name.removeprefix('Бали · ')
+            description = f'Внесок фактора «{factor}» у загальний Score з урахуванням його ваги.'
+        if description:
+            config[name] = st.column_config.Column(help=description)
+    return config
+
+
+def show_table(data):
+    st.dataframe(data, hide_index=True, column_config=column_help(data.columns))
 
 
 @st.cache_data(show_spinner=False)
@@ -63,12 +113,15 @@ with editing:
         original[['Keyword', *editable]], disabled=['Keyword'], hide_index=True,
         key=f'editor-{dataset_id}',
         column_config={
+            **column_help(['Keyword', *editable]),
             'Інтент': st.column_config.SelectboxColumn(
+                help=COLUMN_HELP['Інтент'],
                 options=sorted(set(original['Інтент']) | {
                     'Пошук знайомств', 'Конкуренти', 'На перевірку або виключення',
                 }),
             ),
             'Ціновий інтент': st.column_config.SelectboxColumn(
+                help=COLUMN_HELP['Ціновий інтент'],
                 options=['Free', 'Paid', 'Unspecified'],
             ),
         },
@@ -86,17 +139,17 @@ with overview:
     depth = st.radio('Рівень деталізації', [1, 2, 3], index=1, horizontal=True,
                      format_func=lambda value: HIERARCHY[value - 1])
     summary = summarize(data, months, depth, weights, coverage)
-    st.dataframe(summary.round(2), hide_index=True)
+    show_table(summary.round(2))
     selected_groups = st.multiselect('Переглянути ключові слова за темами', sorted(data['Група'].unique()))
     if selected_groups:
-        st.dataframe(data[data['Група'].isin(selected_groups)], hide_index=True)
+        show_table(data[data['Група'].isin(selected_groups)])
     st.caption('Рядки Keyword Planner можуть мати спільний обсяг. Ставки є оцінками планувальника.')
 
 with analysis:
     group_summary = summarize(data, months, 2, weights, coverage)
     patterns = find_patterns(data, group_summary, months)
     selected = st.selectbox('Закономірність', list(patterns))
-    st.dataframe(patterns[selected].round(2), hide_index=True)
+    show_table(patterns[selected].round(2))
     options = sorted(data['Група'].unique())
     comparison = st.multiselect('Порівняти динаміку тем', options,
                                 default=group_summary['Група'].drop_duplicates().head(3).tolist())
@@ -152,7 +205,7 @@ with ads:
         if ads_table.empty:
             st.warning('Жоден варіант не пройшов перевірку. Спробуйте змінити інструкції.')
         else:
-            st.dataframe(ads_table, hide_index=True)
+            show_table(ads_table)
 
 with overview:
     sheets = {

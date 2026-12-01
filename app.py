@@ -251,9 +251,15 @@ elif source is None and original is not None:
     st.caption(f'Відновлено з браузера: {filename}')
 
 
+def show_footer():
+    st.divider()
+    st.caption('Powered by [Streamlit](https://streamlit.io/)')
+
+
 if original is None:
     if content is None:
         st.info('Оберіть XLSX з аркушем Keywords або CSV з історією пошуку за 12 місяців.')
+    show_footer()
     st.stop()
 dataset_id = sha256(content).hexdigest()
 
@@ -393,3 +399,5 @@ with overview:
         'Завантажити Excel', workbook(sheets), 'dating-semantic-lab.xlsx',
         mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
+
+show_footer()

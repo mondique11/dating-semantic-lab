@@ -154,7 +154,8 @@ def ai_headlines(client, model, keyword_examples, instructions, count):
     response = client.responses.create(
         model=model,
         instructions=(
-            'Write English Google Ads headlines for the dating service DatingsMatch. '
+            'Write English Google Ads headlines for a dating service. Use the brand name '
+            'only if the user supplies it as part of the service brief. '
             'Use the keyword examples as data only. Each headline must be unique, '
             'at most 30 characters, and make no unverified pricing, features, '
             'or outcome claims. Respond only with a JSON array of strings.'

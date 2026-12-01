@@ -1,3 +1,4 @@
+from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
 import os
@@ -157,18 +158,92 @@ def import_keywords(content, filename):
 st.set_page_config(page_title='Dating Semantic Lab', layout='wide')
 st.title('Dating Semantic Lab')
 st.caption('DatingsMatch · Google Ads · Аналіз пошукового попиту')
-source = st.file_uploader('Завантажте експорт Keyword Planner', type=['xlsx', 'csv'])
-if source is None:
-    st.info('Оберіть XLSX з аркушем Keywords або CSV з історією пошуку за 12 місяців.')
-    st.stop()
+CACHE_LIMIT = 2 * 1024 * 1024
+browser_file = st.components.v2.component(
+    'last_keyword_planner_file',
+    js=r'''
+export default function ({ data, setStateValue }) {
+    const storageKey = "dating-semantic-lab:last-keyword-planner-file:v1";
+    try {
+        if (data.clear) {
+            localStorage.removeItem(storageKey);
+            setStateValue("restore", { file: null });
+        } else if (data.file) {
+            const encoded = JSON.stringify(data.file);
+            if (localStorage.getItem(storageKey) !== encoded) {
+                localStorage.setItem(storageKey, encoded);
+            }
+            setStateValue("restore", { file: data.file });
+        } else if (!data.initialized) {
+            const saved = localStorage.getItem(storageKey);
+            setStateValue("restore", { file: saved ? JSON.parse(saved) : null });
+        }
+    } catch {
+        setStateValue("restore", { file: null, unavailable: true });
+    }
+}
+''',
+)
 
-content = source.getvalue()
-dataset_id = sha256(content).hexdigest()
-try:
-    original, months = import_keywords(content, source.name)
-except Exception as error:
-    st.error(f'Не вдалося прочитати файл. {error}')
+upload_key = st.session_state.get('upload_key', 0)
+source = st.file_uploader(
+    'Завантажте експорт Keyword Planner', type=['xlsx', 'csv'],
+    key=f'keyword-planner-{upload_key}',
+)
+stored = st.session_state.get('keyword-file-storage', {}).get('restore')
+clear = st.session_state.pop('clear_keyword_file', False)
+content = None
+filename = None
+original = None
+if source is not None:
+    filename, content = source.name, source.getvalue()
+elif not clear and stored and stored.get('file'):
+    saved = stored['file']
+    try:
+        filename = saved['name']
+        encoded = saved['content']
+        if len(encoded) <= ((CACHE_LIMIT + 2) // 3) * 4:
+            content = b64decode(encoded, validate=True)
+    except (KeyError, TypeError, ValueError):
+        st.warning('Не вдалося відновити збережений файл. Завантажте його знову.')
+
+uploaded = None
+if content is not None:
+    try:
+        original, months = import_keywords(content, filename)
+        if source is not None and len(content) <= CACHE_LIMIT:
+            candidate = {'name': filename, 'content': b64encode(content).decode('ascii')}
+            if not stored or (not stored.get('unavailable') and stored.get('file') != candidate):
+                uploaded = candidate
+    except Exception as error:
+        st.error(f'Не вдалося прочитати файл. {error}')
+
+browser_file(
+    key='keyword-file-storage',
+    data={'file': uploaded, 'clear': clear, 'initialized': stored is not None},
+    on_restore_change=lambda: None,
+)
+
+if stored and stored.get('unavailable'):
+    st.caption('Збереження файлу в цьому браузері недоступне.')
+elif source is not None and content is not None and len(content) > CACHE_LIMIT:
+    st.caption('Файли понад 2 МБ можна аналізувати, але вони не зберігаються після оновлення сторінки.')
+elif source is None and original is not None:
+    st.caption(f'Відновлено з браузера: {filename}')
+
+
+def clear_saved_file():
+    st.session_state['upload_key'] = upload_key + 1
+    st.session_state['clear_keyword_file'] = True
+
+
+if stored and stored.get('file') and not clear:
+    st.button('Видалити збережений файл', on_click=clear_saved_file)
+if original is None:
+    if content is None:
+        st.info('Оберіть XLSX з аркушем Keywords або CSV з історією пошуку за 12 місяців.')
     st.stop()
+dataset_id = sha256(content).hexdigest()
 
 with st.sidebar:
     st.header('Opportunity Score')

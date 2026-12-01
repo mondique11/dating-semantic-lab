@@ -157,7 +157,7 @@ def import_keywords(content, filename):
 
 st.set_page_config(page_title='Dating Semantic Lab', layout='wide')
 st.title('Dating Semantic Lab')
-st.caption('DatingsMatch · Google Ads · Аналіз пошукового попиту')
+st.caption('Google Ads · Аналіз пошукового попиту в ніші знайомств')
 CACHE_LIMIT = 2 * 1024 * 1024
 browser_file = st.components.v2.component(
     'last_keyword_planner_file',
@@ -186,12 +186,31 @@ export default function ({ data, setStateValue }) {
 )
 
 upload_key = st.session_state.get('upload_key', 0)
-source = st.file_uploader(
-    'Завантажте експорт Keyword Planner', type=['xlsx', 'csv'],
-    key=f'keyword-planner-{upload_key}',
-)
 stored = st.session_state.get('keyword-file-storage', {}).get('restore')
 clear = st.session_state.pop('clear_keyword_file', False)
+
+
+def clear_keyword_file():
+    st.session_state['upload_key'] = upload_key + 1
+    st.session_state['clear_keyword_file'] = True
+    st.session_state.pop('headlines_result', None)
+
+
+upload_column, clear_column = st.columns([5, 1], vertical_alignment='bottom')
+with upload_column:
+    source = st.file_uploader(
+        'Завантажте експорт Keyword Planner', type=['xlsx', 'csv'],
+        key=f'keyword-planner-{upload_key}',
+    )
+with clear_column:
+    st.button(
+        'Очистити файл',
+        on_click=clear_keyword_file,
+        disabled=source is None and (clear or not (stored and stored.get('file'))),
+        help='Прибирає файл з аналізу та видаляє його з пам’яті цього браузера.',
+        width='stretch',
+    )
+
 content = None
 filename = None
 original = None
@@ -232,13 +251,6 @@ elif source is None and original is not None:
     st.caption(f'Відновлено з браузера: {filename}')
 
 
-def clear_saved_file():
-    st.session_state['upload_key'] = upload_key + 1
-    st.session_state['clear_keyword_file'] = True
-
-
-if stored and stored.get('file') and not clear:
-    st.button('Видалити збережений файл', on_click=clear_saved_file)
 if original is None:
     if content is None:
         st.info('Оберіть XLSX з аркушем Keywords або CSV з історією пошуку за 12 місяців.')
@@ -327,7 +339,7 @@ with ads:
     rules = st.text_area(
         'Власні інструкції' if is_ai else 'Правила шаблонів',
         '' if is_ai else 'avoid: free, guaranteed\ncount: 5\nmax: 30',
-        placeholder='Наприклад, використай теплий тон та уникай окликів.',
+        placeholder='Наприклад, вкажи назву сервісу, особливості пропозиції та бажаний тон.',
         key=f'rules-{mode}',
     )
     count = st.number_input('Кількість заголовків AI', 1, 15, 5) if is_ai else 5

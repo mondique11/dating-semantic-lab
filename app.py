@@ -143,6 +143,75 @@ def show_group_card(data, summary, levels, weights, coverage):
     st.write(hypothesis)
 
 
+def campaign_plan(data, groups, dataset_id):
+    candidates = groups[groups['Інтент'].eq('Пошук знайомств')].reset_index(drop=True)
+    if candidates.empty:
+        st.info('У файлі немає запитів з інтентом «Пошук знайомств».')
+        return {}
+
+    st.caption('Кожна тематична підгрупа — кандидат на групу оголошень. Оберіть ті, для яких можна написати спільне релевантне оголошення.')
+    campaign = st.text_input('Назва пошукової кампанії', 'Search | Dating', key=f'campaign-{dataset_id}').strip()
+    paths = list(candidates[['Група', 'Підгрупа']].itertuples(index=False, name=None))
+    early_tests = candidates[candidates['Score'].notna() & candidates['Free %'].lt(50)]
+    defaults = [paths[i] for i in early_tests.index[:3]]
+    selected = st.multiselect(
+        'Групи оголошень', paths, default=defaults,
+        format_func=' / '.join, key=f'campaign-groups-{dataset_id}',
+    )
+    if not campaign or not selected:
+        st.info('Вкажіть назву кампанії та виберіть групи оголошень.')
+        return {}
+
+    by_path = data[data['Інтент'].eq('Пошук знайомств')].groupby(['Група', 'Підгрупа'], sort=False)
+    keyword_sets = []
+    planned_groups = []
+    for group, subgroup in selected:
+        name = f'{group} / {subgroup}'
+        keywords = by_path.get_group((group, subgroup)).sort_values(V, ascending=False)
+        stats = candidates[candidates['Група'].eq(group) & candidates['Підгрупа'].eq(subgroup)].iloc[0]
+        with st.expander(name, expanded=len(selected) == 1):
+            omitted = st.multiselect(
+                'Ключі, які слід прибрати з плану', keywords['Keyword'].tolist(),
+                key=f'campaign-omit-{dataset_id}-{group}-{subgroup}',
+            )
+        included = keywords[~keywords['Keyword'].isin(omitted)]
+        if included.empty:
+            continue
+        volume = included[V].sum()
+        free = included.loc[included['Ціновий інтент'].eq('Free'), V].sum()
+        rationale = f'Спільна тема «{group}», уточнення «{subgroup}».'
+        if volume > 0 and free / volume >= .5:
+            rationale += ' Переважає Free-інтент. Виділіть його в окремий тест.'
+        elif len(included) == 1:
+            rationale += ' У плані один ключ. Перевірте, чи достатньо попиту для окремої групи.'
+        else:
+            rationale += ' Перевірте, чи можна відповісти на ці запити одним оголошенням.'
+        planned_groups.append({
+            'Кампанія': campaign,
+            'Група оголошень': name,
+            'Ключі': len(included),
+            'Попит': volume,
+            'Score підгрупи': stats['Score'],
+            'Гіпотеза': rationale,
+        })
+        keyword_sets.append(included[['Keyword', V]].assign(
+            Кампанія=campaign, **{'Група оголошень': name},
+        ))
+
+    if not planned_groups:
+        st.info('Додайте хоча б один ключ до плану.')
+        return {}
+
+    overview = pd.DataFrame(planned_groups)
+    keywords = pd.concat(keyword_sets, ignore_index=True)[['Кампанія', 'Група оголошень', 'Keyword', V]]
+    st.markdown('**Структура кампанії**')
+    show_table(overview.round(2))
+    st.caption('Score підгрупи показано до ручного вилучення ключів із плану. Попит і кількість враховують лише вибрані ключі.')
+    st.markdown('**Ключові слова для запуску**')
+    show_table(keywords)
+    return {'План кампанії': overview, 'Ключі кампанії': keywords}
+
+
 @st.cache_data(show_spinner=False)
 def import_keywords(content, filename):
     source = BytesIO(content)
@@ -277,8 +346,8 @@ with st.sidebar:
     if not sum(weights.values()):
         st.warning('Встановіть хоча б одну ненульову вагу.')
 
-overview, editing, analysis, ads, negatives_tab = st.tabs(
-    ['Огляд', 'Редагування груп', 'Аналітика', 'Заголовки', 'Мінус-слова'],
+overview, editing, analysis, campaign_tab, ads, negatives_tab = st.tabs(
+    ['Огляд', 'Редагування груп', 'Аналітика', 'План кампанії', 'Заголовки', 'Мінус-слова'],
 )
 with editing:
     st.caption('Зміни діють у поточній сесії та потрапляють до Excel. Щоб виключити запит, виберіть інтент «На перевірку або виключення».')
@@ -361,6 +430,10 @@ with analysis:
         history.index = pd.to_datetime(history.index.str.removeprefix('Searches: '), format='%b %Y')
         st.line_chart(history)
 
+with campaign_tab:
+    subgroup_summary = summarize(data, months, 3, weights, coverage)
+    plan_sheets = campaign_plan(data, subgroup_summary, dataset_id)
+
 with ads:
     options = list(data[HIERARCHY].drop_duplicates().itertuples(index=False, name=None))
     cluster = st.selectbox('Семантична підгрупа', options, format_func=' / '.join)
@@ -417,6 +490,7 @@ with overview:
         **{level: summarize(data, months, index, weights, coverage)
            for index, level in enumerate(HIERARCHY, 1)},
         **patterns,
+        **plan_sheets,
         'Заголовки': ads_table.assign(**dict(zip(HIERARCHY, cluster))),
         'Налаштування': pd.DataFrame({
             'Параметр': [*weights, 'Покриття ставок, %'],

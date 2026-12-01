@@ -2,7 +2,6 @@ from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
 import os
-import re
 
 import pandas as pd
 import streamlit as st
@@ -11,27 +10,6 @@ from engine import (
     C, EXCLUDE, H, HIERARCHY, L, SCORE_WEIGHTS, V, Y, ai_headlines, find_patterns, headlines, load,
     segment, summarize, workbook,
 )
-
-
-SUBGROUP_NAMES = {
-    'Альтернативи й порівняння': 'brand_comparison',
-    'Поруч зі мною': 'near_me',
-    'За віком': 'age_specific',
-    'Застосунки': 'app_search',
-    'Сайти': 'site_search',
-    'Пошук людей': 'meet_people',
-    'Загальні запити': 'general_search',
-}
-
-
-def snake_case(name):
-    return re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')
-
-
-def ad_group_name(path):
-    group, subgroup = path
-    group = {'Нішеві знайомства': 'Niche Dating', 'LGBTQ+': 'LGBTQ Plus'}.get(group, group)
-    return '_'.join(filter(None, (snake_case(group), subgroup)))
 
 
 COLUMN_HELP = {
@@ -137,8 +115,8 @@ def show_group_card(data, summary, levels, weights, coverage):
         else:
             st.caption('Для цього типу запитів рейтинг не розраховується.')
 
-    if stats['Інтент'] == 'Пошук знайомств' and matching['Підгрупа'].eq('near_me').any():
-        nearby = matching['Підгрупа'].eq('near_me').sum()
+    if stats['Інтент'] == 'Пошук знайомств' and matching['Підгрупа'].eq('Поруч зі мною').any():
+        nearby = matching['Підгрупа'].eq('Поруч зі мною').sum()
         hypothesis = (
             f'Виділити {nearby} локальних запитів із наміром знайти знайомства поруч '
             'в окрему групу оголошень та порівняти вартість цільової реєстрації '
@@ -178,7 +156,7 @@ def campaign_plan(data, groups, dataset_id):
     defaults = [paths[i] for i in early_tests.index[:3]]
     selected = st.multiselect(
         'Групи оголошень', paths, default=defaults,
-        format_func=ad_group_name, key=f'campaign-groups-{dataset_id}',
+        format_func=' / '.join, key=f'campaign-groups-{dataset_id}',
     )
     if not campaign or not selected:
         st.info('Вкажіть назву кампанії та виберіть групи оголошень.')
@@ -188,7 +166,7 @@ def campaign_plan(data, groups, dataset_id):
     keyword_sets = []
     planned_groups = []
     for group, subgroup in selected:
-        name = ad_group_name((group, subgroup))
+        name = f'{group} / {subgroup}'
         keywords = by_path.get_group((group, subgroup)).sort_values(V, ascending=False)
         stats = candidates[candidates['Група'].eq(group) & candidates['Підгрупа'].eq(subgroup)].iloc[0]
         with st.expander(name, expanded=len(selected) == 1):
@@ -244,7 +222,6 @@ def import_keywords(content, filename):
     data[[*HIERARCHY, 'Ціновий інтент']] = pd.DataFrame(
         data.Keyword.map(segment).tolist(), index=data.index,
     )
-    data['Підгрупа'] = data['Підгрупа'].map(SUBGROUP_NAMES)
     return data.reset_index(drop=True), months
 
 
@@ -395,8 +372,6 @@ with editing:
     data = original.copy()
     for label in editable:
         values = assignments[label].astype('string').str.strip()
-        if label == 'Підгрупа':
-            values = values.map(snake_case, na_action='ignore')
         data[label] = values.mask(values.eq('')).fillna(original[label])
 
 excluded = data['Інтент'].eq('На перевірку або виключення')

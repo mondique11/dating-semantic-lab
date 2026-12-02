@@ -245,8 +245,13 @@ AI_DAILY_LIMIT = 100
 AI_LIMIT_MESSAGE = 'Спільний ліміт запитів сайту вичерпано.'
 
 
-def ai_quota(reserve=0):
-    usage, lock = shared_ai_budget()
+@st.cache_resource
+def shared_generation_budget():
+    return deque(), Lock()
+
+
+def ai_quota(reserve=0, *, generations=False):
+    usage, lock = shared_generation_budget() if generations else shared_ai_budget()
     with lock:
         now = monotonic()
         while usage and now - usage[0] >= 86400:
@@ -733,7 +738,7 @@ with ads:
     quota_placeholder = st.empty() if is_ai and api_key else None
     if is_ai:
         if api_key:
-            st.caption('Один RSA зазвичай використовує один запит. Якщо потрібен добір, AI може зробити ще один.')
+            st.caption('Одна генерація обробляє всі вибрані групи. Для API діє окремий технічний ліміт.')
         else:
             st.info('AI-генерація стане доступною після налаштування ключа на сервері.')
     if not targets:
@@ -744,7 +749,10 @@ with ads:
     headline_count = headline_column.number_input('Заголовків на RSA', min_value=3, max_value=15, value=15)
     description_count = description_column.number_input('Описів на RSA', min_value=2, max_value=4, value=4)
     output_context = (dataset_id, tuple(targets), mode, rules, rsa_count, headline_count, description_count)
-    if st.button('Згенерувати', disabled=not targets or (is_ai and not api_key)):
+    generate = st.button('Згенерувати', disabled=not targets or (is_ai and not api_key))
+    if generate and is_ai:
+        generate = ai_quota(reserve=1, generations=True)
+    if generate:
         results = []
         if is_ai:
             from openai import OpenAI
@@ -775,19 +783,33 @@ with ads:
                     variants.append((variant, rows, description_rows, ''))
                 except ValueError as error:
                     variants.append((variant, [], [], str(error)))
-                except Exception:
-                    variants.append((variant, [], [], 'Не вдалося отримати результат від AI-провайдера.'))
+                except Exception as error:
+                    status = getattr(error, 'status_code', None)
+                    code = getattr(error, 'code', None)
+                    message = {
+                        400: 'OpenAI відхилив параметри запиту.',
+                        401: 'OpenAI не прийняв серверний API-ключ.',
+                        403: 'OpenAI відхилив доступ до моделі або проєкту.',
+                        404: 'OpenAI не знайшов налаштовану модель або адресу API.',
+                        429: 'OpenAI тимчасово обмежив частоту запитів.',
+                    }.get(status, 'Не вдалося отримати результат від AI-провайдера.')
+                    if code == 'insufficient_quota':
+                        message = 'OpenAI повідомив, що у проєкті недостатньо доступної квоти. Перевірте Billing на OpenAI Platform.'
+                    elif status in (400, 401, 403, 404, 429):
+                        message += f' (HTTP {status})'
+                    variants.append((variant, [], [], message))
             results.append((name, cluster, variants))
         st.session_state['headlines_result'] = (output_context, results)
 
     if quota_placeholder is not None:
-        available, wait_seconds = ai_quota()
-        if available:
-            quota_placeholder.caption(f'Зараз доступно AI-запитів: {available}.')
-        else:
-            minutes = max(1, ceil(wait_seconds / 60))
-            with quota_placeholder.container():
-                st.warning(f'AI тимчасово недоступний. Наступний запит приблизно через {minutes} хв.')
+        available, wait_seconds = ai_quota(generations=True)
+        provider_available, provider_wait = ai_quota()
+        with quota_placeholder.container():
+            st.caption(f'Доступно генерацій: {available}. Одне натискання — одна генерація.')
+            if not available or not provider_available:
+                minutes = max(1, ceil(max(wait_seconds, provider_wait) / 60))
+                reason = 'Ліміт генерацій вичерпано.' if not available else 'Технічний ліміт OpenAI-запитів сайту вичерпано.'
+                st.warning(f'{reason} Спробуйте приблизно через {minutes} хв.')
                 st.button('Оновити залишок запитів')
 
     result_tables = {'Headline': [], 'Description': []}

@@ -832,27 +832,35 @@ with ads:
             if all(error == AI_LIMIT_MESSAGE for _, _, _, error in variants):
                 continue
             st.subheader(name or ' / '.join(cluster))
-            for column, (variant, rows, description_rows, error) in zip(st.columns(rsa_count), variants):
-                with column:
-                    if error == AI_LIMIT_MESSAGE:
-                        continue
-                    st.markdown(f'### RSA #{variant}')
-                    if error:
-                        st.warning(error)
-                        continue
-                    for asset, label, assets, expected in (
-                        ('Headline', 'Заголовки', rows, headline_count),
-                        ('Description', 'Описи', description_rows, description_count),
-                    ):
-                        st.markdown(f'**{label} ({len(assets)}/{expected})**')
-                        table = pd.DataFrame(
-                            [(position, copy, len(copy)) for position, copy, *_ in assets],
-                            columns=['Позиція', asset, 'Символів'],
-                        )
-                        show_table(table)
-                        result_tables[asset].append(table.assign(**{
-                            'RSA': variant, 'Група оголошень': name, **dict(zip(HIERARCHY, cluster)),
-                        }))
+            for variant, rows, description_rows, error in variants:
+                if error == AI_LIMIT_MESSAGE:
+                    continue
+                st.markdown(f'### RSA #{variant}')
+                if error:
+                    st.warning(error)
+                    continue
+                for asset, label, assets, expected in (
+                    ('Headline', 'Заголовки', rows, headline_count),
+                    ('Description', 'Описи', description_rows, description_count),
+                ):
+                    st.markdown(f'**{label} ({len(assets)}/{expected})**')
+                    table = pd.DataFrame(
+                        [(position, copy, len(copy)) for position, copy, *_ in assets],
+                        columns=['Позиція', asset, 'Символів'],
+                    )
+                    st.dataframe(
+                        table, width='stretch', hide_index=True,
+                        column_config={
+                            **column_help(table.columns),
+                            'Позиція': st.column_config.NumberColumn(width='small'),
+                            'Символів': st.column_config.NumberColumn(
+                                width='small', help=COLUMN_HELP['Символів'],
+                            ),
+                        },
+                    )
+                    result_tables[asset].append(table.assign(**{
+                        'RSA': variant, 'Група оголошень': name, **dict(zip(HIERARCHY, cluster)),
+                    }))
 
     ad_sheets = {}
     for asset, sheet in [('Headline', 'Заголовки'), ('Description', 'Описи')]:

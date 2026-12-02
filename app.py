@@ -245,12 +245,40 @@ def open_home():
 st.set_page_config(page_title='Dating Semantic Lab', layout='wide')
 upload_view = st.query_params.get('view') == 'upload'
 
+st.html("""
+    <style>
+        .st-key-site_header {
+            padding: clamp(.75rem, 2vw, 1.25rem);
+            border: 1px solid rgba(126, 103, 215, .28);
+            border-radius: 1.15rem;
+            background: linear-gradient(112deg, rgba(123, 90, 230, .15), transparent 65%);
+        }
+        .dsl-brand { display: flex; align-items: center; gap: .85rem; }
+        .dsl-brand h1 {
+            padding: 0; margin: 0;
+            font-size: clamp(1.25rem, 3vw, 1.9rem);
+            line-height: 1.12; letter-spacing: -.04em;
+        }
+        .dsl-brand-mark {
+            flex: 0 0 2.65rem; height: 2.65rem; border-radius: .85rem;
+            background:
+                radial-gradient(circle at 30% 53%, #fff 0 3px, transparent 4px),
+                radial-gradient(circle at 64% 29%, #fff 0 3px, transparent 4px),
+                radial-gradient(circle at 67% 70%, #fff 0 3px, transparent 4px),
+                linear-gradient(145deg, #5339b3, #9967dd);
+        }
+    </style>
+""")
 with st.container(key='site_header'):
-    brand, navigation = st.columns([5, 1], vertical_alignment='center')
-    brand.title('Dating Semantic Lab')
+    brand, navigation = st.columns([4, 1], vertical_alignment='center')
+    brand.html("""
+        <header class="dsl-brand">
+            <span class="dsl-brand-mark" aria-hidden="true"></span>
+            <h1>Dating Semantic Lab</h1>
+        </header>
+    """)
     if upload_view:
         navigation.button('На головну', on_click=open_home, width='stretch')
-    st.divider()
 
 if not upload_view:
     st.html("""

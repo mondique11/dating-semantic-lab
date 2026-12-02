@@ -343,6 +343,7 @@ def ai_headlines(client, model, keyword_examples, instructions, count, *, descri
     limit = 90 if descriptions else 30
     response = client.responses.create(
         model=model,
+        max_output_tokens=900,
         instructions=(
             f'Write English Google Ads {asset} for a dating service. Use the brand name '
             'only if the user supplies it as part of the service brief. '
@@ -353,8 +354,8 @@ def ai_headlines(client, model, keyword_examples, instructions, count, *, descri
             'Respond only with a JSON array of strings.'
         ),
         input=json.dumps({
-            'keyword_examples': keyword_examples,
-            'user_instructions': instructions,
+            'keyword_examples': [keyword[:100] for keyword in keyword_examples[:10]],
+            'user_instructions': instructions[:2500],
             'count': count,
         }, ensure_ascii=False),
     )

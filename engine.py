@@ -102,7 +102,7 @@ def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_
     ]
 
 
-def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, excluded=()):
+def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, excluded=(), rsa_count=15):
  # Explicit supported rule syntax, no external model required.
  opts={};
  for line in rules.splitlines():
@@ -110,10 +110,10 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
   if ':' not in line: raise ValueError('Формат правила: назва: значення. Наприклад, avoid: free, guaranteed.')
   k,v=line.split(':',1); k=k.strip().lower();
   if rsa and k == 'count':
-   raise ValueError('Кількість для RSA фіксована: 15 заголовків і 4 описи. Видаліть рядок count.')
+   raise ValueError('Вкажіть кількість у налаштуваннях RSA перед генерацією та видаліть рядок count.')
   if k not in {'avoid','include','count','max'}: raise ValueError('Невідоме правило: '+k)
   opts[k]=v.strip()
- count=15 if rsa else int(opts.get('count',5)); limit=min(30,int(opts.get('max',30))); avoid=[v.strip().lower() for v in opts.get('avoid','').split(',') if v.strip()]; include=opts.get('include','');
+ count=rsa_count if rsa else int(opts.get('count',5)); limit=min(30,int(opts.get('max',30))); avoid=[v.strip().lower() for v in opts.get('avoid','').split(',') if v.strip()]; include=opts.get('include','');
  if not 1<=count<=15 or limit<1: raise ValueError('count: 1–15; max: 1–30')
  if group in EXCLUDE or group.startswith('Бренди') or group=='На перевірку': raise ValueError('Група потребує ручної перевірки перед генерацією')
  topics={'Mature dating':'Mature Dating','Local dating':'Local Singles','International dating':'International Dating','Serious relationships':'Meaningful Connections','Chat & flirt':'Singles Chat','Casual dating':'Casual Dating','LGBTQ+':'LGBTQ+ Dating','Нішеві знайомства':'Like-Minded Singles','Free dating':'Online Dating','Generic dating':'Online Dating'}; topic=topics.get(group,'Online Dating'); candidates=[f'{v} {topic}' for v in ['Explore','Discover','Try','Start','Find','Meet','Experience']]+[topic+' Online',topic+' Today',topic+' Awaits','Meet New People','Make New Connections','Start a Conversation','Connect With Singles','Discover New Connections','Explore Dating Online'];
@@ -197,7 +197,7 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
  return prioritize_headlines(valid, keywords, count, fill_remaining=rsa) if prioritize_keywords else valid[:count]
 
 
-def descriptions(group, keywords, rules='', *, excluded=()):
+def descriptions(group, keywords, rules='', *, excluded=(), count=4):
     topic_phrases = {
         'Local dating': ['local dating', 'local singles', 'dating near you'],
         'Mature dating': ['mature dating', 'senior singles', 'senior dating'],
@@ -242,7 +242,7 @@ def descriptions(group, keywords, rules='', *, excluded=()):
         if len(text) <= 90 and allowed_ad_copy(text) and text.casefold() not in blocked
         and not any(term in text.lower() for term in avoid)
     ]
-    return prioritize_headlines(valid, keywords, 4, priority_slots=2, fill_remaining=True)
+    return prioritize_headlines(valid, keywords, count, priority_slots=2, fill_remaining=True)
 
 
 def segment(keyword):

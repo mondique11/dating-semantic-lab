@@ -33,7 +33,46 @@ def aggregate(d,months):
  a=pd.DataFrame(rows); eligible=~a['Група'].isin(EXCLUDE|{'На перевірку','Бренди: підтримка','Бренди: навігація'}); a['Score']=np.nan
  b=a.loc[eligible]; score=100*(.25*b['Попит'].rank(pct=True)+.25*b['Ставка high'].rank(pct=True,ascending=False).fillna(0)+.20*b['3M %'].rank(pct=True).fillna(0)+.15*b['Конкуренція'].rank(pct=True,ascending=False).fillna(0)+.15*(1-b['Free %']/100)); a.loc[eligible,'Score']=score.where(b['Покриття ставок %']>=50); return a.sort_values('Score',ascending=False)
 
-def headlines(group,keywords,rules=''):
+def headline_match(headline, keyword):
+    words = re.findall(r"[a-z0-9]+", keyword.lower())
+    if not words:
+        return 0
+    text = " " + " ".join(re.findall(r"[a-z0-9]+", headline.lower())) + " "
+    if " " + " ".join(words) + " " in text:
+        return len(words)
+    for size in range(len(words) - 1, 1, -1):
+        for index in range(len(words) - size + 1):
+            phrase = " " + " ".join(words[index:index + size]) + " "
+            if phrase in text:
+                return size
+    return 0
+
+
+def prioritize_headlines(candidates, keywords, count):
+    remaining = list(dict.fromkeys(candidates))
+    covered = set()
+    primary = []
+    for _ in range(min(4, count)):
+        matches = [
+            ((keyword not in covered, size == len(re.findall(r"[a-z0-9]+", keyword.lower())),
+              size, -index), headline, keyword, size)
+            for headline in remaining
+            for index, keyword in enumerate(keywords)
+            if (size := headline_match(headline, keyword))
+        ]
+        if not matches:
+            break
+        (_, full, _, _), headline, keyword, _ = max(matches, key=lambda match: match[0])
+        primary.append((len(primary) + 1, headline, keyword, 'Повне' if full else 'Часткове'))
+        remaining.remove(headline)
+        covered.add(keyword)
+    return primary + [
+        (position, headline, '', '')
+        for position, headline in enumerate(remaining[:max(0, count - 4)], start=5)
+    ]
+
+
+def headlines(group,keywords,rules='', *, prioritize_keywords=False):
  # Explicit supported rule syntax, no external model required.
  opts={};
  for line in rules.splitlines():
@@ -54,7 +93,25 @@ def headlines(group,keywords,rules=''):
     candidates = [f'Explore {label}', f'Discover {label}'] + candidates
     break
  if include: candidates=[f'{v} {include}' for v in ['Explore','Discover','Try','Start','Find','Meet','Connect With']]+[include+' Today',include+' Online',include+' Awaits']+[s for s in candidates if include.lower() in s.lower()]
- return list(dict.fromkeys(s for s in candidates if len(s)<=limit and not any(w in s.lower() for w in avoid) and (not include or include.lower() in s.lower())))[:count]
+ if prioritize_keywords:
+  keyword_candidates = []
+  for keyword in keywords[:25]:
+   exact = ' '.join(keyword.split()).title()
+   keyword_candidates.extend([exact, f'Explore {exact}', f'Find {exact}'])
+   words = exact.split()
+   for size in range(min(4, len(words) - 1), 1, -1):
+    for index in range(len(words) - size + 1):
+     fragment = words[index:index + size]
+     if fragment[-1].lower() in {'near', 'for', 'in', 'with', 'to', 'of', 'your', 'the', 'and'}:
+      continue
+     phrase = ' '.join(fragment)
+     if re.search(r'\b(dat(?:e|es|ing)|singles|matchmaking|relationships?)\b', phrase, re.I):
+      keyword_candidates.append(phrase)
+  candidates += keyword_candidates
+ valid = [candidate for candidate in dict.fromkeys(candidates)
+          if len(candidate) <= limit and not any(word in candidate.lower() for word in avoid)
+          and (not include or include.lower() in candidate.lower())]
+ return prioritize_headlines(valid, keywords, count) if prioritize_keywords else valid[:count]
 
 
 def segment(keyword):

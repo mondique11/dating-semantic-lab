@@ -280,6 +280,44 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
     }
 
 
+def fill_ai_assets(client, model, keywords, prompt, count, excluded, *, is_description=False):
+    blocked = {text.casefold() for text in excluded}
+    accepted = []
+
+    def collect(candidates):
+        for candidate in candidates:
+            normalized = candidate.casefold()
+            if normalized not in blocked:
+                accepted.append(candidate)
+                blocked.add(normalized)
+
+    collect(ai_headlines(
+        client, model, list(keywords[:10]), prompt, count + 3, descriptions=is_description,
+    ))
+    def select_assets():
+        return prioritize_headlines(
+            accepted, keywords, count, priority_slots=2 if is_description else 4,
+            fill_remaining=True,
+        )
+
+    selected = select_assets()
+    if len(selected) < count and reserve_ai_requests(1):
+        missing = count - len(selected)
+        refill_prompt = (
+            'Return additional alternatives only. Follow the same copy requirements. '
+            'Do not repeat these assets: ' + ' | '.join([*excluded, *accepted]) + '\n' + prompt
+        )
+        try:
+            extra = ai_headlines(
+                client, model, list(keywords[:10]), refill_prompt, missing + 3, descriptions=is_description,
+            )
+        except Exception:
+            return selected
+        collect(extra)
+        return select_assets()
+    return selected
+
+
 @st.cache_data(show_spinner=False)
 def import_keywords(content, filename):
     source = BytesIO(content)
@@ -709,29 +747,24 @@ with ads:
                         if not reserve_ai_requests(2):
                             raise ValueError('Спільний ліміт AI вичерпано. Спробуйте пізніше або оберіть режим «Шаблони».')
                         headline_prompt = (
-                            f'Write {headline_count} natural headlines. The first {min(4, headline_count)} should include '
+                            f'Write natural headline candidates, with the first {headline_count} as your primary set. '
+                            f'The first {min(4, headline_count)} should include '
                             'full keywords or meaningful fragments. Use near you instead of near me.\n' + rules
                         )
                         description_prompt = (
-                            f'Write {description_count} standalone descriptions. The first two should naturally '
+                            f'Write standalone description candidates, with the first {description_count} as your primary set. '
+                            'The first two should naturally '
                             'include full keywords or meaningful fragments.\n' + rules
                         )
                         if variant == 2:
                             headline_prompt += '\nUse a different angle. Do not repeat: ' + ' | '.join(used_headlines)
                             description_prompt += '\nUse a different angle. Do not repeat: ' + ' | '.join(used_descriptions)
-                        headline_candidates = ai_headlines(client, model, list(keywords[:10]), headline_prompt, headline_count)
-                        description_candidates = ai_headlines(
-                            client, model, list(keywords[:10]), description_prompt, description_count, descriptions=True,
+                        rows = fill_ai_assets(
+                            client, model, keywords, headline_prompt, headline_count, used_headlines,
                         )
-                        blocked_headlines = {text.casefold() for text in used_headlines}
-                        blocked_descriptions = {text.casefold() for text in used_descriptions}
-                        rows = prioritize_headlines(
-                            [text for text in headline_candidates if text.casefold() not in blocked_headlines],
-                            keywords, headline_count, fill_remaining=True,
-                        )
-                        description_rows = prioritize_headlines(
-                            [text for text in description_candidates if text.casefold() not in blocked_descriptions],
-                            keywords, description_count, priority_slots=2, fill_remaining=True,
+                        description_rows = fill_ai_assets(
+                            client, model, keywords, description_prompt, description_count, used_descriptions,
+                            is_description=True,
                         )
                     else:
                         rows = headlines(

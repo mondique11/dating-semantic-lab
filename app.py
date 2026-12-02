@@ -733,15 +733,12 @@ with ads:
             key='rules-AI',
         )
     else:
-        previous_rules = st.session_state.get('rules-Шаблони', 'avoid: free, guaranteed\nmax: 30')
-        default_rules = '\n'.join(
-            line for line in previous_rules.splitlines() if line.partition(':')[0].strip().lower() != 'count'
-        )
-        rules = st.text_area(
+        rules = 'avoid: free, guaranteed\nmax: 30'
+        st.text_area(
             'Правила шаблонів',
-            default_rules,
+            value=rules,
+            disabled=True,
             help='avoid та include задають вимоги до тексту. max задає ліміт символів заголовка.',
-            key='rsa-template-rules',
         )
     model = os.getenv('HEADLINES_MODEL') or 'gpt-4.1-mini'
     api_key = os.getenv('OPENAI_API_KEY')

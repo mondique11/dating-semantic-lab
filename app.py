@@ -582,24 +582,26 @@ with ads:
     planned = plan_sheets.get('Ключі кампанії')
     has_plan = planned is not None and not planned.empty
     source_type = st.radio(
-        'Джерело ключів', ['Група з плану кампанії', 'Семантична підгрупа'] if has_plan
+        'Джерело ключів', ['Групи з плану кампанії', 'Семантична підгрупа'] if has_plan
         else ['Семантична підгрупа'], horizontal=True,
     )
-    selected_ad_group = ''
-    if source_type == 'Група з плану кампанії':
-        selected_ad_group = st.selectbox('Група оголошень', planned['Група оголошень'].unique())
-        words = planned.loc[planned['Група оголошень'].eq(selected_ad_group), 'Keyword']
-        selected_data = data[data['Keyword'].isin(words)].sort_values(V, ascending=False)
-        cluster = tuple(selected_data[HIERARCHY].iloc[0])
+    targets = []
+    if source_type == 'Групи з плану кампанії':
+        names = planned['Група оголошень'].unique().tolist()
+        selected_groups = st.multiselect('Групи оголошень для генерації', names, default=names[:1])
+        for name in selected_groups:
+            words = planned.loc[planned['Група оголошень'].eq(name), 'Keyword']
+            selected_data = data[data['Keyword'].isin(words)].sort_values(V, ascending=False)
+            cluster = tuple(selected_data[HIERARCHY].iloc[0])
+            targets.append((name, cluster, tuple(selected_data['Keyword'])))
     else:
         options = list(data[HIERARCHY].drop_duplicates().itertuples(index=False, name=None))
         cluster = st.selectbox('Семантична підгрупа', options, format_func=' / '.join)
         mask = data[HIERARCHY].eq(pd.Series(cluster, index=HIERARCHY)).all(axis=1)
         selected_data = data.loc[mask].sort_values(V, ascending=False)
-    keywords = selected_data['Keyword'].tolist()
-    samples = keywords[:10]
+        targets.append(('', cluster, tuple(selected_data['Keyword'])))
+
     st.caption('Позиції 1–4 зарезервовано для заголовків із повним або частковим входженням ключових слів.')
-    st.write(', '.join(samples))
     mode = st.radio('Режим', ['Шаблони', 'AI'], horizontal=True)
     is_ai = mode == 'AI'
     rules = st.text_area(
@@ -609,54 +611,69 @@ with ads:
         key=f'rules-{mode}',
     )
     count = st.number_input('Кількість заголовків AI', 1, 15, 5) if is_ai else 5
-    if is_ai and not os.getenv('HEADLINES_MODEL'):
+    model = os.getenv('HEADLINES_MODEL')
+    api_key = os.getenv('OPENAI_API_KEY')
+    if is_ai and not (model and api_key):
         st.info('Для AI адміністратор має налаштувати модель і ключ API.')
-    output_context = (dataset_id, selected_ad_group, cluster, tuple(keywords), mode, rules, count)
-    if st.button('Згенерувати'):
-        st.session_state.pop('headlines_result', None)
-        try:
-            if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
-                raise ValueError('Група потребує ручної перевірки перед генерацією.')
-            if is_ai:
-                model, key = os.getenv('HEADLINES_MODEL'), os.getenv('OPENAI_API_KEY')
-                if not model or not key:
-                    raise ValueError('AI-провайдер ще не налаштований.')
-                from openai import OpenAI
-
-                client = OpenAI(api_key=key, base_url=os.getenv('HEADLINES_API_BASE_URL'),
-                                timeout=30, max_retries=0)
-                prompt = (
-                    'Prioritize up to the first four headlines for full keyword phrases or '
-                    'contiguous fragments of at least two words. Cover distinct keywords when possible.\n'
-                    + rules
-                )
-                result = prioritize_headlines(ai_headlines(client, model, samples, prompt, count), keywords, count)
-            else:
-                result = headlines(cluster[1], keywords, rules, prioritize_keywords=True)
-            st.session_state['headlines_result'] = (output_context, result)
-        except ValueError as error:
-            st.warning(str(error))
-        except Exception:
-            st.error('Не вдалося отримати результат від AI-провайдера.')
+    if not targets:
+        st.info('Оберіть хоча б одну групу оголошень.')
+    output_context = (dataset_id, tuple(targets), mode, rules, count)
+    if st.button('Згенерувати', disabled=not targets or (is_ai and not (model and api_key))):
+        results = []
+        if is_ai:
+            from openai import OpenAI
+            client = OpenAI(api_key=api_key, base_url=os.getenv('HEADLINES_API_BASE_URL'),
+                            timeout=30, max_retries=0)
+        for name, cluster, keywords in targets:
+            try:
+                if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
+                    raise ValueError('Група потребує ручної перевірки перед генерацією.')
+                if is_ai:
+                    prompt = (
+                        'Prioritize up to the first four headlines for full keyword phrases or '
+                        'contiguous fragments of at least two words. Cover distinct keywords when possible.\n'
+                        + rules
+                    )
+                    rows = prioritize_headlines(
+                        ai_headlines(client, model, list(keywords[:10]), prompt, count), keywords, count,
+                    )
+                else:
+                    rows = headlines(cluster[1], keywords, rules, prioritize_keywords=True)
+                results.append((name, cluster, rows, ''))
+            except ValueError as error:
+                results.append((name, cluster, [], str(error)))
+            except Exception:
+                results.append((name, cluster, [], 'Не вдалося отримати результат від AI-провайдера.'))
+        st.session_state['headlines_result'] = (output_context, results)
 
     columns = ['Позиція', 'Headline', 'Keyword', 'Покриття ключа']
-    ads_table = pd.DataFrame(columns=[*columns, 'Символів'])
+    result_tables = []
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
-        ads_table = pd.DataFrame(saved[1], columns=columns)
-        ads_table['Символів'] = ads_table['Headline'].str.len()
-        requested = count if is_ai else next(
-            (int(line.split(':', 1)[1]) for line in reversed(rules.splitlines())
-             if line.partition(':')[0].strip().lower() == 'count'), 5,
-        )
-        matched = ads_table['Покриття ключа'].ne('').sum()
-        if matched < min(4, requested):
-            st.warning(f'Знайдено {matched} із {min(4, requested)} заголовків із входженням ключів. '
-                       'Решту перших позицій залишено порожніми.')
-        if ads_table.empty:
-            st.warning('Жоден варіант не пройшов перевірку. Спробуйте змінити інструкції.')
-        else:
-            show_table(ads_table)
+        for name, cluster, rows, error in saved[1]:
+            st.markdown('**Заголовки для групи**')
+            st.text(name or ' / '.join(cluster))
+            if error:
+                st.warning(error)
+                continue
+            table = pd.DataFrame(rows, columns=columns)
+            requested = count if is_ai else next(
+                (int(line.split(':', 1)[1]) for line in reversed(rules.splitlines())
+                 if line.partition(':')[0].strip().lower() == 'count'), 5,
+            )
+            matched = table['Покриття ключа'].ne('').sum()
+            if matched < min(4, requested):
+                st.warning(f'Знайдено {matched} із {min(4, requested)} заголовків із входженням ключів. '
+                           'Решту перших позицій залишено порожніми.')
+            if table.empty:
+                st.warning('Жоден варіант не пройшов перевірку. Спробуйте змінити інструкції.')
+                continue
+            table['Символів'] = table['Headline'].str.len()
+            show_table(table)
+            result_tables.append(table.assign(**{'Група оголошень': name, **dict(zip(HIERARCHY, cluster))}))
+    ads_table = pd.concat(result_tables, ignore_index=True) if result_tables else pd.DataFrame(
+        columns=[*columns, 'Символів', 'Група оголошень', *HIERARCHY],
+    )
 
 with overview:
     sheets = {
@@ -666,7 +683,7 @@ with overview:
            for index, level in enumerate(HIERARCHY, 1)},
         **patterns,
         **plan_sheets,
-        'Заголовки': ads_table.assign(**{'Група оголошень': selected_ad_group, **dict(zip(HIERARCHY, cluster))}),
+        'Заголовки': ads_table,
         'Налаштування': pd.DataFrame({
             'Параметр': [*weights, 'Покриття ставок, %'],
             'Значення': [*weights.values(), coverage],

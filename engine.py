@@ -93,6 +93,8 @@ def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_
         primary.append((len(primary) + 1, headline, keyword, 'Повне' if full else 'Часткове'))
         remaining.remove(headline)
         covered.add(keyword)
+    if fill_remaining:
+        remaining.sort(key=lambda text: any(headline_match(text, keyword) for keyword in keywords))
     first_available = len(primary) + 1 if fill_remaining else min(priority_slots, count) + 1
     return primary + [
         (position, headline, '', '')
@@ -100,7 +102,7 @@ def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_
     ]
 
 
-def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
+def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, excluded=()):
  # Explicit supported rule syntax, no external model required.
  opts={};
  for line in rules.splitlines():
@@ -126,10 +128,12 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
       'Local dating': [
           'Meet Singles Near You', 'Explore Dating Near You', 'Connect With Local Singles',
           'Get to Know Local Singles', 'Explore Local Dating Online', 'Looking for Local Dating?',
+          'Connect With Singles Near You', 'Get to Know Singles Near You', 'Try Local Dating Online',
       ],
       'Mature dating': [
           'Explore Mature Dating Online', 'Meet Other Mature Singles', 'Connect With Senior Singles',
           'Explore Senior Dating Online', 'Get to Know Mature Singles',
+          'Try Mature Dating Online', 'Get to Know Senior Singles',
       ],
       'International dating': [
           'Explore International Dating', 'Meet Singles Across Borders', 'Connect With Singles Abroad',
@@ -141,6 +145,7 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
       ],
       'Chat & flirt': [
           'Explore Online Dating Chat', 'Chat With Singles Online',
+          'Try Online Dating Chat', 'Explore Singles Chat Online',
           'Get to Know Singles in Chat', 'Start a Chat With Singles',
           'Meet New People Through Chat',
       ],
@@ -159,10 +164,20 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
       'Explore Online Dating', 'Meet Singles Online', 'Get to Know New People',
       'Connect With Singles Online', 'Try Online Dating', 'Explore Dating Sites',
       'Looking for a Dating Site?', 'Looking for Dating Apps?', 'Explore Dating Options',
+      'Curious About Dating Apps?', 'New to Dating Apps?', 'Considering a Dating App?',
+      'Looking for a Dating App?', 'New to Dating Sites?', 'Curious About Dating Sites?',
       'Meet Someone New', 'Start a Conversation', 'Make New Connections',
       'Take the First Step Online', 'Discover New Connections', 'Connect at Your Own Pace',
       'Look for Someone New', 'Make Time to Meet People', 'Explore Dating at Your Pace',
       'See Who You Might Meet', 'Get to Know Other Singles',
+      'Meet More People Online', 'Explore Who You Could Meet', 'Take Dating at Your Pace',
+      'Make Space for a Connection', 'Meet People on Your Terms', 'See Where Dating Takes You',
+      'Find Time for Dating', 'Get to Know Someone New', 'Start Meeting New People',
+      'Explore New Connections', 'Begin Your Dating Journey', 'Meet People Who Interest You',
+      'Discover Online Dating', 'Give Online Dating a Try', 'See What Dating Has to Offer',
+      'Find Your Way to Connect', 'Look for a New Connection', 'Get Started With Dating',
+      'Open Up to New Connections', 'See Who You Connect With',
+      'Explore Dating From Home', 'Make Your First Move Online',
   ]
   keyword_text = ' '.join(keywords[:25]).lower()
   if re.search(r'\b(?:dating|singles) (?:over|after) (?:40|50|60|70)\b', keyword_text):
@@ -171,14 +186,16 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
      candidates.extend([f'Explore Dating Over {age}', f'Meet Singles Over {age}'])
   if include:
    candidates.extend([f'Explore {include}', f'Discover {include}', f'{include} Online'])
+ blocked = {text.casefold() for text in excluded}
  valid = [candidate for candidate in dict.fromkeys(candidates)
           if len(candidate) <= limit and allowed_ad_copy(candidate)
+          and candidate.casefold() not in blocked
           and not any(word in candidate.lower() for word in avoid)
           and (not include or include.lower() in candidate.lower())]
  return prioritize_headlines(valid, keywords, count, fill_remaining=rsa) if prioritize_keywords else valid[:count]
 
 
-def descriptions(group, keywords, rules=''):
+def descriptions(group, keywords, rules='', *, excluded=()):
     topic_phrases = {
         'Local dating': ['local dating', 'local singles', 'dating near you'],
         'Mature dating': ['mature dating', 'senior singles', 'senior dating'],
@@ -202,6 +219,8 @@ def descriptions(group, keywords, rules=''):
         variants = [
             f'Looking for {phrase}? Take the first step toward meeting someone new.',
             f'Interested in {phrase}? Explore a way to meet people at your own pace.',
+            f'Curious about {phrase}? Take your time and see who you connect with.',
+            f'Explore {phrase} at your own pace and see where new conversations lead.',
         ]
         candidates.extend(variants if index % 2 == 0 else reversed(variants))
     candidates.extend([
@@ -210,10 +229,15 @@ def descriptions(group, keywords, rules=''):
         'Find a starting point for your dating journey and see where it takes you.',
         'Take a step toward new connections and get to know someone on your terms.',
         'See who you might meet and decide what feels right for you.',
+        'Take your time getting to know someone and see where your next connection leads.',
+        'Curious about online dating? See who you might meet and take it one step at a time.',
+        'Make room for new conversations. Explore dating on your own terms.',
+        'See who catches your interest and take the next step when you feel ready.',
     ])
+    blocked = {text.casefold() for text in excluded}
     valid = [
         text for text in candidates
-        if len(text) <= 90 and allowed_ad_copy(text)
+        if len(text) <= 90 and allowed_ad_copy(text) and text.casefold() not in blocked
         and not any(term in text.lower() for term in avoid)
     ]
     return prioritize_headlines(valid, keywords, 4, priority_slots=2, fill_remaining=True)

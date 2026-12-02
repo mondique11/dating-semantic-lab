@@ -601,7 +601,7 @@ with ads:
         selected_data = data.loc[mask].sort_values(V, ascending=False)
         targets.append(('', cluster, tuple(selected_data['Keyword'])))
 
-    st.caption('Два RSA на групу: по 15 заголовків і 4 описи. Входження ключів має пріоритет у заголовках 1–4 та описах 1–2.')
+    st.caption('Входження ключів має пріоритет у заголовках 1–4 та описах 1–2.')
     mode = st.radio('Режим', ['Шаблони', 'AI'], horizontal=True)
     is_ai = mode == 'AI'
     if is_ai:
@@ -627,7 +627,12 @@ with ads:
         st.info('Для AI адміністратор має налаштувати модель і ключ API.')
     if not targets:
         st.info('Оберіть хоча б одну групу оголошень.')
-    output_context = (dataset_id, tuple(targets), mode, rules, 'rsa-two-variants')
+    st.markdown('**Кількість оголошень і текстів**')
+    rsa_column, headline_column, description_column = st.columns(3)
+    rsa_count = rsa_column.number_input('RSA на групу', min_value=1, max_value=2, value=2)
+    headline_count = headline_column.number_input('Заголовків на RSA', min_value=3, max_value=15, value=15)
+    description_count = description_column.number_input('Описів на RSA', min_value=2, max_value=4, value=4)
+    output_context = (dataset_id, tuple(targets), mode, rules, rsa_count, headline_count, description_count)
     if st.button('Згенерувати', disabled=not targets or (is_ai and not (model and api_key))):
         results = []
         if is_ai:
@@ -637,41 +642,44 @@ with ads:
         for name, cluster, keywords in targets:
             variants = []
             used_headlines, used_descriptions = [], []
-            for variant in (1, 2):
+            for variant in range(1, rsa_count + 1):
                 try:
                     if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
                         raise ValueError('Група потребує ручної перевірки перед генерацією.')
                     if is_ai:
                         headline_prompt = (
-                            'Write 15 natural headlines. The first four should naturally include '
+                            f'Write {headline_count} natural headlines. The first {min(4, headline_count)} should include '
                             'full keywords or meaningful fragments. Use near you instead of near me.\n' + rules
                         )
                         description_prompt = (
-                            'Write four standalone descriptions. The first two should naturally '
+                            f'Write {description_count} standalone descriptions. The first two should naturally '
                             'include full keywords or meaningful fragments.\n' + rules
                         )
                         if variant == 2:
                             headline_prompt += '\nUse a different angle. Do not repeat: ' + ' | '.join(used_headlines)
                             description_prompt += '\nUse a different angle. Do not repeat: ' + ' | '.join(used_descriptions)
-                        headline_candidates = ai_headlines(client, model, list(keywords[:10]), headline_prompt, 15)
+                        headline_candidates = ai_headlines(client, model, list(keywords[:10]), headline_prompt, headline_count)
                         description_candidates = ai_headlines(
-                            client, model, list(keywords[:10]), description_prompt, 4, descriptions=True,
+                            client, model, list(keywords[:10]), description_prompt, description_count, descriptions=True,
                         )
                         blocked_headlines = {text.casefold() for text in used_headlines}
                         blocked_descriptions = {text.casefold() for text in used_descriptions}
                         rows = prioritize_headlines(
                             [text for text in headline_candidates if text.casefold() not in blocked_headlines],
-                            keywords, 15, fill_remaining=True,
+                            keywords, headline_count, fill_remaining=True,
                         )
                         description_rows = prioritize_headlines(
                             [text for text in description_candidates if text.casefold() not in blocked_descriptions],
-                            keywords, 4, priority_slots=2, fill_remaining=True,
+                            keywords, description_count, priority_slots=2, fill_remaining=True,
                         )
                     else:
                         rows = headlines(
-                            cluster[1], keywords, rules, prioritize_keywords=True, rsa=True, excluded=used_headlines,
+                            cluster[1], keywords, rules, prioritize_keywords=True, rsa=True,
+                            excluded=used_headlines, rsa_count=headline_count,
                         )
-                        description_rows = descriptions(cluster[1], keywords, rules, excluded=used_descriptions)
+                        description_rows = descriptions(
+                            cluster[1], keywords, rules, excluded=used_descriptions, count=description_count,
+                        )
                     used_headlines.extend(row[1] for row in rows)
                     used_descriptions.extend(row[1] for row in description_rows)
                     variants.append((variant, rows, description_rows, ''))
@@ -687,15 +695,15 @@ with ads:
     if saved and saved[0] == output_context:
         for name, cluster, variants in saved[1]:
             st.subheader(name or ' / '.join(cluster))
-            for column, (variant, rows, description_rows, error) in zip(st.columns(2), variants):
+            for column, (variant, rows, description_rows, error) in zip(st.columns(rsa_count), variants):
                 with column:
                     st.markdown(f'### RSA #{variant}')
                     if error:
                         st.warning(error)
                         continue
                     for asset, label, assets, expected in (
-                        ('Headline', 'Заголовки', rows, 15),
-                        ('Description', 'Описи', description_rows, 4),
+                        ('Headline', 'Заголовки', rows, headline_count),
+                        ('Description', 'Описи', description_rows, description_count),
                     ):
                         st.markdown(f'**{label} ({len(assets)}/{expected})**')
                         table = pd.DataFrame(

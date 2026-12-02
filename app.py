@@ -296,8 +296,21 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
     structure = keywords.rename(columns={'Кампанія': 'Campaign', 'Група оголошень': 'Ad group', 'Keyword': 'keyword'})
     return {
         'Campaign structure': structure[['Campaign', 'Ad group', 'keyword', 'Criterion Type']],
-        'Ads_for_adgroups': pd.DataFrame(ads, columns=ad_columns),
+        'Ads_for_adgroups': pd.DataFrame(ads, columns=ad_columns).dropna(axis=1, how='all'),
     }
+
+
+def campaign_filename(final_url):
+    host = urlsplit(final_url).hostname or 'campaign'
+    labels = host.rstrip('.').split('.')
+    if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in {'co', 'com', 'net', 'org', 'ac'}:
+        domain = labels[-3]
+    else:
+        domain = labels[-2] if len(labels) > 1 else labels[0]
+    label = 'DatingsMatch' if domain == 'datingsmatch' else ''.join(
+        word.capitalize() for word in domain.split('-') if word.isascii() and word.isalnum()
+    )
+    return f'CAMPAIGN_STRUCTURE_{label or "Campaign"}.xlsx'
 
 
 def generate_ai_rsa(client, model, keywords, rules, headline_count, description_count,
@@ -854,6 +867,13 @@ with ads:
         common_url = st.text_input(
             'Final URL для всіх груп', placeholder='https://example.com/', key=f'campaign-final-url-{dataset_id}',
         ).strip()
+        path_1_column, path_2_column = st.columns(2)
+        common_path_1 = path_1_column.text_input(
+            'Path 1 для всіх груп', placeholder='dating', max_chars=15, key=f'campaign-path-1-{dataset_id}',
+        ).strip() or 'dating'
+        common_path_2 = path_2_column.text_input(
+            'Path 2 для всіх груп', placeholder='chat', max_chars=15, key=f'campaign-path-2-{dataset_id}',
+        ).strip() or 'chat'
         group_set_id = sha256(repr(export_groups).encode()).hexdigest()
         landing_pages = st.data_editor(
             pd.DataFrame({
@@ -878,14 +898,18 @@ with ads:
                 valid_url = False
             if valid_url:
                 destinations[row['Ad group']] = {
-                    'Final URL': url, 'Path 1': row['Path 1'].strip(), 'Path 2': row['Path 2'].strip(),
+                    'Final URL': url,
+                    'Path 1': row['Path 1'].strip() or common_path_1,
+                    'Path 2': row['Path 2'].strip() or common_path_2,
                 }
         if len(destinations) < len(export_groups):
             st.info('Вкажіть дійсну Final URL для кожної групи або одну спільну адресу.')
         else:
             launch_sheets = campaign_export_sheets(planned, ad_sheets['Заголовки'], ad_sheets['Описи'], destinations)
+            first_url = next(iter(destinations.values()))['Final URL']
+            filename = campaign_filename(first_url)
             st.download_button(
-                'Завантажити CAMPAIGN_STRUCTURE.xlsx', workbook(launch_sheets), 'CAMPAIGN_STRUCTURE.xlsx',
+                f'Завантажити {filename}', workbook(launch_sheets), filename,
                 mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             )
 

@@ -1,4 +1,5 @@
 from collections import deque
+from math import ceil
 from threading import Lock
 from time import monotonic
 from base64 import b64decode, b64encode
@@ -239,17 +240,29 @@ def shared_ai_budget():
     return deque(), Lock()
 
 
-def reserve_ai_requests(count):
+AI_LIMIT_MESSAGE = 'Спільний ліміт запитів сайту вичерпано.'
+
+
+def ai_quota(reserve=0):
     usage, lock = shared_ai_budget()
     with lock:
         now = monotonic()
         while usage and now - usage[0] >= 86400:
             usage.popleft()
-        last_hour = sum(now - timestamp < 3600 for timestamp in usage)
-        if last_hour + count > 20 or len(usage) + count > 60:
-            return False
-        usage.extend([now] * count)
-        return True
+        recent = [timestamp for timestamp in usage if now - timestamp < 3600]
+        remaining = max(0, min(20 - len(recent), 60 - len(usage)))
+        if reserve:
+            if reserve > remaining:
+                return False
+            usage.extend([now] * reserve)
+            return True
+        hour_wait = recent[-20] + 3600 - now if len(recent) >= 20 else 0
+        day_wait = usage[-60] + 86400 - now if len(usage) >= 60 else 0
+        return remaining, max(hour_wait, day_wait)
+
+
+def reserve_ai_requests(count):
+    return ai_quota(reserve=count)
 
 
 def campaign_export_sheets(planned, headlines_table, descriptions_table, destinations):
@@ -283,7 +296,7 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
 def generate_ai_rsa(client, model, keywords, rules, headline_count, description_count,
                     used_headlines, used_descriptions):
     if not reserve_ai_requests(1):
-        raise ValueError('Спільний ліміт запитів сайту вичерпано. Спробуйте пізніше або оберіть режим «Шаблони».')
+        raise ValueError(AI_LIMIT_MESSAGE)
     headline_assets, description_assets = ai_rsa(
         client, model, keywords, rules, headline_count + 3, description_count + 2,
         used_headlines, used_descriptions,
@@ -715,9 +728,10 @@ with ads:
     base_url = os.getenv('HEADLINES_API_BASE_URL')
     for credential_key in ('session-openai-api-key', 'openai-session-credential', 'openai-credential-entry'):
         st.session_state.pop(credential_key, None)
+    quota_placeholder = st.empty() if is_ai and api_key else None
     if is_ai:
         if api_key:
-            st.caption('AI має спільний ліміт: 20 запитів за годину та 60 за 24 години.')
+            st.caption('Один RSA зазвичай використовує один запит. Якщо потрібен добір, AI може зробити ще один.')
         else:
             st.info('AI-генерація стане доступною після налаштування ключа на сервері.')
     if not targets:
@@ -764,13 +778,27 @@ with ads:
             results.append((name, cluster, variants))
         st.session_state['headlines_result'] = (output_context, results)
 
+    if quota_placeholder is not None:
+        available, wait_seconds = ai_quota()
+        if available:
+            quota_placeholder.caption(f'Зараз доступно AI-запитів: {available}.')
+        else:
+            minutes = max(1, ceil(wait_seconds / 60))
+            with quota_placeholder.container():
+                st.warning(f'AI тимчасово недоступний. Наступний запит приблизно через {minutes} хв.')
+                st.button('Оновити залишок запитів')
+
     result_tables = {'Headline': [], 'Description': []}
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
         for name, cluster, variants in saved[1]:
+            if all(error == AI_LIMIT_MESSAGE for _, _, _, error in variants):
+                continue
             st.subheader(name or ' / '.join(cluster))
             for column, (variant, rows, description_rows, error) in zip(st.columns(rsa_count), variants):
                 with column:
+                    if error == AI_LIMIT_MESSAGE:
+                        continue
                     st.markdown(f'### RSA #{variant}')
                     if error:
                         st.warning(error)

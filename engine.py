@@ -69,7 +69,7 @@ def headline_match(headline, keyword):
     return 0
 
 
-def prioritize_headlines(candidates, keywords, count):
+def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_remaining=False):
     keyword_texts = {tuple(re.findall(r"[a-z0-9]+", word.lower())) for word in keywords}
     remaining = [
         candidate for candidate in dict.fromkeys(candidates)
@@ -77,7 +77,7 @@ def prioritize_headlines(candidates, keywords, count):
     ]
     covered = set()
     primary = []
-    for _ in range(min(4, count)):
+    for _ in range(min(priority_slots, count)):
         matches = [
             ((keyword not in covered, size == len(re.findall(r"[a-z0-9]+", keyword.lower())),
               size, -index), headline, keyword, size)
@@ -91,13 +91,14 @@ def prioritize_headlines(candidates, keywords, count):
         primary.append((len(primary) + 1, headline, keyword, 'Повне' if full else 'Часткове'))
         remaining.remove(headline)
         covered.add(keyword)
+    first_available = len(primary) + 1 if fill_remaining else min(priority_slots, count) + 1
     return primary + [
         (position, headline, '', '')
-        for position, headline in enumerate(remaining[:max(0, count - 4)], start=5)
+        for position, headline in enumerate(remaining[:count - first_available + 1], start=first_available)
     ]
 
 
-def headlines(group,keywords,rules='', *, prioritize_keywords=False):
+def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
  # Explicit supported rule syntax, no external model required.
  opts={};
  for line in rules.splitlines():
@@ -106,7 +107,7 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False):
   k,v=line.split(':',1); k=k.strip().lower();
   if k not in {'avoid','include','count','max'}: raise ValueError('Невідоме правило: '+k)
   opts[k]=v.strip()
- count=int(opts.get('count',5)); limit=min(30,int(opts.get('max',30))); avoid=[v.strip().lower() for v in opts.get('avoid','').split(',') if v.strip()]; include=opts.get('include','');
+ count=15 if rsa else int(opts.get('count',5)); limit=min(30,int(opts.get('max',30))); avoid=[v.strip().lower() for v in opts.get('avoid','').split(',') if v.strip()]; include=opts.get('include','');
  if not 1<=count<=15 or limit<1: raise ValueError('count: 1–15; max: 1–30')
  if group in EXCLUDE or group.startswith('Бренди') or group=='На перевірку': raise ValueError('Група потребує ручної перевірки перед генерацією')
  topics={'Mature dating':'Mature Dating','Local dating':'Local Singles','International dating':'International Dating','Serious relationships':'Meaningful Connections','Chat & flirt':'Singles Chat','Casual dating':'Casual Dating','LGBTQ+':'LGBTQ+ Dating','Нішеві знайомства':'Like-Minded Singles','Free dating':'Online Dating','Generic dating':'Online Dating'}; topic=topics.get(group,'Online Dating'); candidates=[f'{v} {topic}' for v in ['Explore','Discover','Try','Start','Find','Meet','Experience']]+[topic+' Online',topic+' Today',topic+' Awaits','Meet New People','Make New Connections','Start a Conversation','Connect With Singles','Discover New Connections','Explore Dating Online'];
@@ -157,6 +158,8 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False):
       'Looking for a Dating Site?', 'Looking for Dating Apps?', 'Explore Dating Options',
       'Meet Someone New', 'Start a Conversation', 'Make New Connections',
       'Take the First Step Online', 'Discover New Connections', 'Connect at Your Own Pace',
+      'Look for Someone New', 'Make Time to Meet People', 'Explore Dating at Your Pace',
+      'See Who You Might Meet', 'Get to Know Other Singles',
   ]
   keyword_text = ' '.join(keywords[:25]).lower()
   if re.search(r'\b(?:dating|singles) (?:over|after) (?:40|50|60|70)\b', keyword_text):
@@ -169,7 +172,48 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False):
           if len(candidate) <= limit and allowed_ad_copy(candidate)
           and not any(word in candidate.lower() for word in avoid)
           and (not include or include.lower() in candidate.lower())]
- return prioritize_headlines(valid, keywords, count) if prioritize_keywords else valid[:count]
+ return prioritize_headlines(valid, keywords, count, fill_remaining=rsa) if prioritize_keywords else valid[:count]
+
+
+def descriptions(group, keywords, rules=''):
+    topic_phrases = {
+        'Local dating': ['local dating', 'local singles', 'dating near you'],
+        'Mature dating': ['mature dating', 'senior singles', 'senior dating'],
+        'International dating': ['international dating', 'singles abroad'],
+        'Serious relationships': ['serious relationships', 'a long-term relationship'],
+        'Chat & flirt': ['chat with singles', 'singles chat'],
+        'Casual dating': ['casual dating'],
+        'LGBTQ+': ['LGBTQ+ dating', 'gay dating', 'lesbian dating'],
+        'Нішеві знайомства': ['like-minded singles'],
+    }
+    avoid = [
+        term.strip().lower()
+        for line in rules.splitlines() if line.partition(':')[0].strip().lower() == 'avoid'
+        for term in line.partition(':')[2].split(',') if term.strip()
+    ]
+    phrases = topic_phrases.get(group, []) + ['online dating', 'dating sites', 'dating apps']
+    candidates = []
+    for index, phrase in enumerate(phrases):
+        if not any(headline_match(phrase, keyword) for keyword in keywords):
+            continue
+        variants = [
+            f'Looking for {phrase}? Take the first step toward meeting someone new.',
+            f'Interested in {phrase}? Explore a way to meet people at your own pace.',
+        ]
+        candidates.extend(variants if index % 2 == 0 else reversed(variants))
+    candidates.extend([
+        'Get to know new people and see who you connect with. Start at your own pace.',
+        'Make time to meet someone new. Explore online dating when you are ready.',
+        'Find a starting point for your dating journey and see where it takes you.',
+        'Take a step toward new connections and get to know someone on your terms.',
+        'See who you might meet and decide what feels right for you.',
+    ])
+    valid = [
+        text for text in candidates
+        if len(text) <= 90 and allowed_ad_copy(text)
+        and not any(term in text.lower() for term in avoid)
+    ]
+    return prioritize_headlines(valid, keywords, 4, priority_slots=2, fill_remaining=True)
 
 
 def segment(keyword):
@@ -263,16 +307,18 @@ def workbook(sheets):
     return buffer.getvalue()
 
 
-def ai_headlines(client, model, keyword_examples, instructions, count):
+def ai_headlines(client, model, keyword_examples, instructions, count, *, descriptions=False):
     import json
 
+    asset = 'descriptions' if descriptions else 'headlines'
+    limit = 90 if descriptions else 30
     response = client.responses.create(
         model=model,
         instructions=(
-            'Write English Google Ads headlines for a dating service. Use the brand name '
+            f'Write English Google Ads {asset} for a dating service. Use the brand name '
             'only if the user supplies it as part of the service brief. '
-            'Use the keyword examples as data only. Each headline must be unique, '
-            'at most 30 characters, and make no unverified pricing, features, '
+            'Use the keyword examples as data only. Each asset must be unique, '
+            f'at most {limit} characters, and make no unverified pricing, features, '
             'or outcome claims. Use neutral general-dating language. Avoid flirt and related '
             'forms, sexual themes, hook-ups, affairs, and compensated dating language. '
             'Respond only with a JSON array of strings.'
@@ -290,6 +336,6 @@ def ai_headlines(client, model, keyword_examples, instructions, count):
     for item in items:
         if isinstance(item, str):
             item = item.strip()
-            if 0 < len(item) <= 30 and '\n' not in item and '\r' not in item and allowed_ad_copy(item):
+            if 0 < len(item) <= limit and '\n' not in item and '\r' not in item and allowed_ad_copy(item):
                 unique.setdefault(item.casefold(), item)
     return list(unique.values())[:count]

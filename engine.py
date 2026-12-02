@@ -107,8 +107,10 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
  opts={};
  for line in rules.splitlines():
   if not line.strip(): continue
-  if ':' not in line: raise ValueError('Правила: avoid: ..., include: ..., count: ..., max: ...')
+  if ':' not in line: raise ValueError('Формат правила: назва: значення. Наприклад, avoid: free, guaranteed.')
   k,v=line.split(':',1); k=k.strip().lower();
+  if rsa and k == 'count':
+   raise ValueError('Кількість для RSA фіксована: 15 заголовків і 4 описи. Видаліть рядок count.')
   if k not in {'avoid','include','count','max'}: raise ValueError('Невідоме правило: '+k)
   opts[k]=v.strip()
  count=15 if rsa else int(opts.get('count',5)); limit=min(30,int(opts.get('max',30))); avoid=[v.strip().lower() for v in opts.get('avoid','').split(',') if v.strip()]; include=opts.get('include','');

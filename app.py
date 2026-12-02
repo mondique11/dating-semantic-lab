@@ -230,7 +230,6 @@ def show_footer():
         <footer class="dsl-footer">
             <span class="dsl-brand-mark" aria-hidden="true"></span>
             <span>© 2026 Dating Semantic Lab</span>
-            <span aria-hidden="true">·</span>
             <span>Developed by Vadym Kuznetsov</span>
         </footer>
     """)
@@ -256,13 +255,14 @@ st.html("""
             background: linear-gradient(112deg, rgba(123, 90, 230, .15), transparent 65%);
         }
         .dsl-footer {
-            display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .55rem;
+            display: flex; flex-direction: column; align-items: center; gap: .35rem;
+            text-align: center;
             padding: .8rem 1rem; font-size: .85rem;
             border: 1px solid rgba(126, 103, 215, .28);
             border-radius: 1.15rem;
             background: linear-gradient(112deg, transparent, rgba(123, 90, 230, .15));
         }
-        .dsl-footer .dsl-brand-mark { transform: scale(.56); margin: -.55rem; }
+        .dsl-footer .dsl-brand-mark { flex: none; width: 2.65rem; zoom: .64; }
         .dsl-brand { display: flex; align-items: center; gap: .85rem; }
         .dsl-brand h1 {
             padding: 0; margin: 0;

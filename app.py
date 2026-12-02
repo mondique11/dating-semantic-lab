@@ -606,8 +606,10 @@ with ads:
     is_ai = mode == 'AI'
     if is_ai:
         rules = st.text_area(
-            'Власні інструкції',
-            placeholder='Наприклад, вкажи назву сервісу, особливості пропозиції та бажаний тон.',
+            'Власні інструкції для заголовків і описів',
+            height=150,
+            placeholder='Наприклад: спокійний тон, без знаків оклику. У першому RSA зроби акцент на знайомствах поруч, у другому — на спілкуванні.',
+            help='Напишіть побажання звичайним текстом. Вони застосовуються до всіх вибраних груп.',
             key='rules-AI',
         )
     else:
@@ -621,10 +623,18 @@ with ads:
             help='avoid та include задають вимоги до тексту. max задає ліміт символів заголовка.',
             key='rsa-template-rules',
         )
-    model = os.getenv('HEADLINES_MODEL')
+    model = os.getenv('HEADLINES_MODEL') or 'gpt-4.1-mini'
     api_key = os.getenv('OPENAI_API_KEY')
-    if is_ai and not (model and api_key):
-        st.info('Для AI адміністратор має налаштувати модель і ключ API.')
+    base_url = os.getenv('HEADLINES_API_BASE_URL')
+    if is_ai and not api_key:
+        with st.expander('Підключення OpenAI', expanded=True):
+            api_key = st.text_input(
+                'Ключ OpenAI API', type='password', key='session-openai-api-key',
+                help='Ключ діє в поточній сесії. Запити оплачуються за тарифом вашого API-акаунта.',
+            ).strip()
+        base_url = 'https://api.openai.com/v1'
+    if is_ai and not api_key:
+        st.info('Введіть ключ OpenAI API, щоб згенерувати тексти за власними інструкціями.')
     if not targets:
         st.info('Оберіть хоча б одну групу оголошень.')
     st.markdown('**Кількість оголошень і текстів**')
@@ -633,11 +643,11 @@ with ads:
     headline_count = headline_column.number_input('Заголовків на RSA', min_value=3, max_value=15, value=15)
     description_count = description_column.number_input('Описів на RSA', min_value=2, max_value=4, value=4)
     output_context = (dataset_id, tuple(targets), mode, rules, rsa_count, headline_count, description_count)
-    if st.button('Згенерувати', disabled=not targets or (is_ai and not (model and api_key))):
+    if st.button('Згенерувати', disabled=not targets or (is_ai and not api_key)):
         results = []
         if is_ai:
             from openai import OpenAI
-            client = OpenAI(api_key=api_key, base_url=os.getenv('HEADLINES_API_BASE_URL'),
+            client = OpenAI(api_key=api_key, base_url=base_url,
                             timeout=30, max_retries=0)
         for name, cluster, keywords in targets:
             variants = []

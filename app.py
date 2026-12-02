@@ -335,7 +335,11 @@ if not upload_view:
         st.html("""
             <div style="text-align: center">
                 <h2>Аналіз пошукової семантики</h2>
-                <p>Згрупуйте ключові слова з Google Keyword Planner і підготуйте план кампанії.</p>
+                <p style="max-width: 38rem; margin: .75rem auto 0;">
+                    Dating Semantic Lab допомагає підготувати пошукову кампанію Google Ads у ніші знайомств.
+                    Завантажте експорт Google Keyword Planner, щоб згрупувати ключові слова,
+                    знайти перспективні теми й підготувати структуру кампанії та заголовки оголошень.
+                </p>
             </div>
         """)
         st.button('Завантажити файл', type='primary', on_click=open_upload)

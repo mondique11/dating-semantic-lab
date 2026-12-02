@@ -13,7 +13,7 @@ from engine import (
 
 
 COLUMN_HELP = {
-    'Причина виключення': 'Тема запиту, через яку його винесено в мінус-слова.',
+    'Причина виключення': 'Тема запиту, через яку його виключено з аналізу.',
     'Criterion Type': 'Тип відповідності ключа в Google Ads: Exact, Phrase або Broad.',
     'Keyword': 'Пошуковий запит із Google Keyword Planner.',
     'Інтент': 'Загальна мета пошуку. Наприклад, знайти знайомства або конкретний сервіс конкурента.',
@@ -541,7 +541,7 @@ with st.sidebar:
         st.warning('Встановіть хоча б одну ненульову вагу.')
 
 overview, editing, analysis, campaign_tab, ads, negatives_tab = st.tabs(
-    ['Огляд', 'Редагування груп', 'Аналітика', 'План кампанії', 'Заголовки', 'Мінус-слова'],
+    ['Огляд', 'Редагування груп', 'Аналітика', 'План кампанії', 'Заголовки', 'Нерелевантні запити'],
 )
 with editing:
     st.caption('Зміни діють у поточній сесії та потрапляють до Excel. Щоб виключити запит, виберіть інтент «На перевірку або виключення».')
@@ -579,13 +579,20 @@ data = data.loc[~excluded]
 with negatives_tab:
     st.caption(f'Виключено з аналізу: {len(negative_words)} запитів.')
     if negative_words.empty:
-        st.info('У цьому файлі немає запитів, позначених як мінус-слова.')
+        st.info('У цьому файлі немає запитів, виключених з аналізу.')
     else:
         show_table(negative_words)
 
+with overview:
+    left, middle, right = st.columns(3)
+    left.metric('Усього ключових слів', len(original))
+    left.caption(f'В аналізі: {len(data)} · Нерелевантні: {len(negative_words)}')
+    middle.metric('Теми', data['Група'].nunique())
+    right.metric('Сума оцінок місячного попиту', f'{data[V].sum():,.0f}')
+
 if data.empty:
     with overview:
-        st.info('Усі запити виключено з аналізу. Перегляньте їх у вкладці «Мінус-слова».')
+        st.info('Усі запити виключено з аналізу. Перегляньте їх у вкладці «Нерелевантні запити».')
         st.download_button(
             'Завантажити Excel', workbook({'Мінус-слова': negative_words}),
             'dating-semantic-lab.xlsx',
@@ -595,10 +602,6 @@ if data.empty:
     st.stop()
 
 with overview:
-    left, middle, right = st.columns(3)
-    left.metric('Запити', len(data))
-    middle.metric('Теми', data['Група'].nunique())
-    right.metric('Сума оцінок місячного попиту', f'{data[V].sum():,.0f}')
     depth = st.radio('Рівень деталізації', [1, 2, 3], index=1, horizontal=True,
                      format_func=lambda value: HIERARCHY[value - 1])
     summary = summarize(data, months, depth, weights, coverage)

@@ -630,6 +630,9 @@ with ads:
                     raise ValueError('Група потребує ручної перевірки перед генерацією.')
                 if is_ai:
                     prompt = (
+                        'Write complete, natural ad headlines that make sense on their own. '
+                        'Turn the search phrase into a clear message or action. Avoid bare keywords '
+                        'and clipped phrases. Use near you instead of near me in ad copy. '
                         'Prioritize up to the first four headlines for full keyword phrases or '
                         'contiguous fragments of at least two words. Cover distinct keywords when possible.\n'
                         + rules

@@ -660,14 +660,6 @@ with ads:
                 st.warning(error)
                 continue
             table = pd.DataFrame(rows, columns=columns)
-            requested = count if is_ai else next(
-                (int(line.split(':', 1)[1]) for line in reversed(rules.splitlines())
-                 if line.partition(':')[0].strip().lower() == 'count'), 5,
-            )
-            matched = table['Покриття ключа'].ne('').sum()
-            if matched < min(4, requested):
-                st.warning(f'Знайдено {matched} із {min(4, requested)} заголовків із входженням ключів. '
-                           'Решту перших позицій залишено порожніми.')
             if table.empty:
                 st.warning('Жоден варіант не пройшов перевірку. Спробуйте змінити інструкції.')
                 continue

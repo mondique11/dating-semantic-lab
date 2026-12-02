@@ -5,6 +5,7 @@ from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
 import os
+from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
@@ -249,6 +250,34 @@ def reserve_ai_requests(count):
             return False
         usage.extend([now] * count)
         return True
+
+
+def campaign_export_sheets(planned, headlines_table, descriptions_table, destinations):
+    headline_columns = [f'headline {number}' for number in range(1, 16)]
+    description_columns = [f'Description {number}' for number in range(1, 5)]
+    ad_columns = ['Campaign', 'Ad group', *headline_columns, *description_columns, 'Path 1', 'Path 2', 'Final URL']
+    ads = []
+    for (group, variant), headlines_rows in headlines_table.groupby(['Група оголошень', 'RSA'], sort=False):
+        if group not in destinations:
+            continue
+        descriptions_rows = descriptions_table.loc[
+            descriptions_table['Група оголошень'].eq(group) & descriptions_table['RSA'].eq(variant)
+        ]
+        if descriptions_rows.empty:
+            continue
+        campaign = planned.loc[planned['Група оголошень'].eq(group), 'Кампанія'].iloc[0]
+        ads.append({
+            'Campaign': campaign, 'Ad group': group,
+            **{f'headline {position}': text for position, text in zip(headlines_rows['Позиція'], headlines_rows['Headline'])},
+            **{f'Description {position}': text for position, text in zip(descriptions_rows['Позиція'], descriptions_rows['Description'])},
+            **destinations[group],
+        })
+    keywords = planned[planned['Група оголошень'].isin({ad['Ad group'] for ad in ads})]
+    structure = keywords.rename(columns={'Кампанія': 'Campaign', 'Група оголошень': 'Ad group', 'Keyword': 'keyword'})
+    return {
+        'Campaign structure': structure[['Campaign', 'Ad group', 'keyword', 'Criterion Type']],
+        'Ads_for_adgroups': pd.DataFrame(ads, columns=ad_columns),
+    }
 
 
 @st.cache_data(show_spinner=False)
@@ -753,6 +782,47 @@ with ads:
         ad_sheets[sheet] = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(
             columns=['Позиція', asset, 'Символів', 'RSA', 'Група оголошень', *HIERARCHY],
         )
+    if source_type == 'Групи з плану кампанії' and all(not sheet.empty for sheet in ad_sheets.values()):
+        export_groups = ad_sheets['Заголовки']['Група оголошень'].drop_duplicates().tolist()
+        st.subheader('Експорт структури й оголошень')
+        st.caption('Файл містить ключі та RSA лише для груп зі згенерованими заголовками й описами.')
+        common_url = st.text_input(
+            'Final URL для всіх груп', placeholder='https://example.com/', key=f'campaign-final-url-{dataset_id}',
+        ).strip()
+        group_set_id = sha256(repr(export_groups).encode()).hexdigest()
+        landing_pages = st.data_editor(
+            pd.DataFrame({
+                'Ad group': export_groups, 'Final URL': [''] * len(export_groups),
+                'Path 1': [''] * len(export_groups), 'Path 2': [''] * len(export_groups),
+            }),
+            hide_index=True, disabled=['Ad group'],
+            key=f'campaign-destinations-{dataset_id}-{group_set_id}',
+            column_config={
+                'Final URL': st.column_config.TextColumn(help='Залиште порожнім, щоб використати спільну адресу.'),
+                'Path 1': st.column_config.TextColumn(max_chars=15),
+                'Path 2': st.column_config.TextColumn(max_chars=15),
+            },
+        )
+        destinations = {}
+        for row in landing_pages.fillna('').to_dict('records'):
+            url = row['Final URL'].strip() or common_url
+            try:
+                parsed = urlsplit(url)
+                valid_url = parsed.scheme in ('http', 'https') and parsed.hostname and not any(c.isspace() for c in url)
+            except ValueError:
+                valid_url = False
+            if valid_url:
+                destinations[row['Ad group']] = {
+                    'Final URL': url, 'Path 1': row['Path 1'].strip(), 'Path 2': row['Path 2'].strip(),
+                }
+        if len(destinations) < len(export_groups):
+            st.info('Вкажіть дійсну Final URL для кожної групи або одну спільну адресу.')
+        else:
+            launch_sheets = campaign_export_sheets(planned, ad_sheets['Заголовки'], ad_sheets['Описи'], destinations)
+            st.download_button(
+                'Завантажити CAMPAIGN_STRUCTURE.xlsx', workbook(launch_sheets), 'CAMPAIGN_STRUCTURE.xlsx',
+                mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            )
 
 with overview:
     sheets = {

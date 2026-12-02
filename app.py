@@ -265,6 +265,22 @@ st.html("""
         }
         .dsl-footer .dsl-brand-mark { flex: none; width: 2.65rem; zoom: .64; }
         .dsl-brand { display: flex; align-items: center; gap: .85rem; }
+        @media (max-width: 640px) {
+            .st-key-site_header [data-testid="stHorizontalBlock"] {
+                flex-direction: column;
+                align-items: center;
+                gap: .5rem;
+            }
+            .st-key-site_header [data-testid="stColumn"] {
+                flex: none;
+                width: 100%;
+                min-width: 0;
+            }
+            .st-key-site_header [data-testid="stColumn"]:nth-child(2) {
+                width: auto;
+            }
+            .dsl-brand { justify-content: center; text-align: center; }
+        }
         .dsl-brand h1 {
             padding: 0; margin: 0;
             font-size: clamp(1.25rem, 3vw, 1.9rem);

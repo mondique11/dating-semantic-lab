@@ -396,9 +396,14 @@ def ai_rsa(client, model, keywords, instructions, headline_count, description_co
             'existing_headlines': existing_headlines,
             'existing_descriptions': existing_descriptions,
         }, ensure_ascii=False),
-        text={'format': {'type': 'json_object'}},
     )
-    payload = json.loads(response.output_text)
+    raw = (response.output_text or '').strip()
+    if raw.startswith('```') and raw.endswith('```'):
+        raw = raw.partition('\n')[2].removesuffix('```').strip()
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError('AI повернув відповідь, яку не вдалося прочитати. Спробуйте ще раз.') from error
     if not isinstance(payload, dict):
         raise ValueError('AI повернув невірний формат оголошення.')
 

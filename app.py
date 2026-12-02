@@ -225,9 +225,52 @@ def import_keywords(content, filename):
     return data.reset_index(drop=True), months
 
 
+def show_footer():
+    st.html("""
+        <footer style="border-top: 1px solid rgba(128,128,128,.24);
+                       padding: 1.1rem 0; text-align: center; font-size: .85rem;">
+            Powered by <a href="https://streamlit.io/">Streamlit</a>
+        </footer>
+    """)
+
+
+def open_upload():
+    st.query_params['view'] = 'upload'
+
+
+def open_home():
+    st.query_params.pop('view', None)
+
+
 st.set_page_config(page_title='Dating Semantic Lab', layout='wide')
-st.title('Dating Semantic Lab')
-st.caption('Google Ads · Аналіз пошукового попиту в ніші знайомств')
+upload_view = st.query_params.get('view') == 'upload'
+
+with st.container(key='site_header'):
+    brand, navigation = st.columns([5, 1], vertical_alignment='center')
+    brand.title('Dating Semantic Lab')
+    if upload_view:
+        navigation.button('На головну', on_click=open_home, width='stretch')
+    st.divider()
+
+if not upload_view:
+    st.html("""
+        <style>
+            .st-key-home_intro { min-height: 56vh; justify-content: center; }
+            .st-key-home_intro .stButton { display: flex; justify-content: center; }
+            .st-key-home_intro h2 { margin: 0; padding: 0; }
+        </style>
+    """)
+    with st.container(key='home_intro'):
+        st.html("""
+            <div style="text-align: center">
+                <h2>Аналіз пошукової семантики</h2>
+                <p>Згрупуйте ключові слова з Google Keyword Planner і підготуйте план кампанії.</p>
+            </div>
+        """)
+        st.button('Завантажити файл', type='primary', on_click=open_upload)
+    show_footer()
+    st.stop()
+
 CACHE_LIMIT = 2 * 1024 * 1024
 browser_file = st.components.v2.component(
     'last_keyword_planner_file',
@@ -319,11 +362,6 @@ elif source is not None and content is not None and len(content) > CACHE_LIMIT:
     st.caption('Файли понад 2 МБ можна аналізувати, але вони не зберігаються після оновлення сторінки.')
 elif source is None and original is not None:
     st.caption(f'Відновлено з браузера: {filename}')
-
-
-def show_footer():
-    st.divider()
-    st.caption('Powered by [Streamlit](https://streamlit.io/)')
 
 
 if original is None:

@@ -57,6 +57,8 @@ def headline_match(headline, keyword):
     text = " " + " ".join(re.findall(r"[a-z0-9]+", headline.lower())) + " "
     if " " + " ".join(words) + " " in text:
         return len(words)
+    if "chat" in words and "chat" not in text.split():
+        return 0
     if (" near me " in " " + " ".join(words) + " " and " near you " in text
             and set(words) & {'dating', 'singles', 'date'}
             and set(text.split()) & {'dating', 'singles', 'date'}):
@@ -79,15 +81,15 @@ def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_
     primary = []
     for _ in range(min(priority_slots, count)):
         matches = [
-            ((keyword not in covered, size == len(re.findall(r"[a-z0-9]+", keyword.lower())),
+            ((size == len(re.findall(r"[a-z0-9]+", keyword.lower())),
               size, -index), headline, keyword, size)
             for headline in remaining
             for index, keyword in enumerate(keywords)
-            if (size := headline_match(headline, keyword))
+            if keyword not in covered and (size := headline_match(headline, keyword))
         ]
         if not matches:
             break
-        (_, full, _, _), headline, keyword, _ = max(matches, key=lambda match: match[0])
+        (full, _, _), headline, keyword, _ = max(matches, key=lambda match: match[0])
         primary.append((len(primary) + 1, headline, keyword, 'Повне' if full else 'Часткове'))
         remaining.remove(headline)
         covered.add(keyword)
@@ -138,7 +140,8 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False):
           'Looking for Something Serious?', 'Explore Dating With Intention',
       ],
       'Chat & flirt': [
-          'Chat With Singles Online', 'Get to Know Singles in Chat', 'Start a Chat With Singles',
+          'Explore Online Dating Chat', 'Chat With Singles Online',
+          'Get to Know Singles in Chat', 'Start a Chat With Singles',
           'Meet New People Through Chat',
       ],
       'Casual dating': [
@@ -181,7 +184,7 @@ def descriptions(group, keywords, rules=''):
         'Mature dating': ['mature dating', 'senior singles', 'senior dating'],
         'International dating': ['international dating', 'singles abroad'],
         'Serious relationships': ['serious relationships', 'a long-term relationship'],
-        'Chat & flirt': ['chat with singles', 'singles chat'],
+        'Chat & flirt': ['online dating chat', 'chat with singles', 'singles chat'],
         'Casual dating': ['casual dating'],
         'LGBTQ+': ['LGBTQ+ dating', 'gay dating', 'lesbian dating'],
         'Нішеві знайомства': ['like-minded singles'],

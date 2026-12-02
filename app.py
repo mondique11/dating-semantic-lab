@@ -144,71 +144,111 @@ def show_group_card(data, summary, levels, weights, coverage):
 
 
 def campaign_plan(data, groups, dataset_id):
-    candidates = groups[groups['Інтент'].eq('Пошук знайомств')].reset_index(drop=True)
-    if candidates.empty:
-        st.info('У файлі немає запитів з інтентом «Пошук знайомств».')
-        return {}
-
-    st.caption('Кожна тематична підгрупа — кандидат на групу оголошень. Оберіть ті, для яких можна написати спільне релевантне оголошення.')
-    campaign = st.text_input('Назва пошукової кампанії', 'Search | Dating', key=f'campaign-{dataset_id}').strip()
-    paths = list(candidates[['Група', 'Підгрупа']].itertuples(index=False, name=None))
-    early_tests = candidates[candidates['Score'].notna() & candidates['Free %'].lt(50)]
-    defaults = [paths[i] for i in early_tests.index[:3]]
-    selected = st.multiselect(
-        'Групи оголошень', paths, default=defaults,
-        format_func=' / '.join, key=f'campaign-groups-{dataset_id}',
-    )
-    if not campaign or not selected:
-        st.info('Вкажіть назву кампанії та виберіть групи оголошень.')
-        return {}
-
-    by_path = data[data['Інтент'].eq('Пошук знайомств')].groupby(['Група', 'Підгрупа'], sort=False)
-    keyword_sets = []
-    planned_groups = []
-    for group, subgroup in selected:
-        name = f'{group} / {subgroup}'
-        keywords = by_path.get_group((group, subgroup)).sort_values(V, ascending=False)
-        stats = candidates[candidates['Група'].eq(group) & candidates['Підгрупа'].eq(subgroup)].iloc[0]
-        with st.expander(name, expanded=len(selected) == 1):
-            omitted = st.multiselect(
-                'Ключі, які слід прибрати з плану', keywords['Keyword'].tolist(),
-                key=f'campaign-omit-{dataset_id}-{group}-{subgroup}',
+    key = f'builder-{dataset_id}'
+    picker = f'{key}-selected'
+    if key not in st.session_state:
+        suggested = groups[
+            groups['Інтент'].eq('Пошук знайомств') & groups['Score'].notna() & groups['Free %'].lt(50)
+        ].head(3)
+        initial = {}
+        for index, (topic, subgroup) in enumerate(
+            suggested[['Група', 'Підгрупа']].itertuples(index=False, name=None), start=1,
+        ):
+            match = (
+                data['Інтент'].eq('Пошук знайомств')
+                & data['Група'].eq(topic) & data['Підгрупа'].eq(subgroup)
             )
-        included = keywords[~keywords['Keyword'].isin(omitted)]
-        if included.empty:
-            continue
+            initial[index] = {
+                'name': f'{topic} / {subgroup}',
+                'words': data.loc[match].sort_values(V, ascending=False)['Keyword'].tolist(),
+            }
+        st.session_state[key] = {'groups': initial, 'next_id': len(initial) + 1, 'revision': 0}
+
+    builder = st.session_state[key]
+    ad_groups = builder['groups']
+
+    def add_group():
+        group_id = builder['next_id']
+        existing = {group['name'].casefold() for group in ad_groups.values()}
+        while f'ad group {group_id}' in existing:
+            group_id += 1
+        ad_groups[group_id] = {'name': f'Ad group {group_id}', 'words': []}
+        builder['next_id'] = group_id + 1
+        st.session_state[picker] = group_id
+
+    def remove_group(group_id):
+        del ad_groups[group_id]
+        st.session_state[picker] = next(iter(ad_groups), None)
+
+    st.subheader('Конструктор кампанії')
+    campaign = st.text_input('Назва пошукової кампанії', 'Search | Dating', key=f'campaign-{dataset_id}').strip()
+    st.caption('До трьох стартових груп підібрано за Opportunity Score. План зберігається протягом сесії.')
+    st.button('Додати групу оголошень', on_click=add_group, key=f'{key}-add')
+    if not ad_groups:
+        st.info('Додайте групу оголошень, щоб почати.')
+        return {}
+
+    selected = st.selectbox(
+        'Група оголошень для редагування', list(ad_groups),
+        index=list(ad_groups).index(st.session_state.get(picker)) if st.session_state.get(picker) in ad_groups else 0,
+        format_func=lambda group_id: ad_groups[group_id]['name'], key=picker,
+    )
+    current = ad_groups[selected]
+    assignable = data.sort_values(V, ascending=False)['Keyword'].tolist()
+    active = set(assignable)
+    with st.form(f"{key}-edit-{selected}-{builder['revision']}"):
+        name = st.text_input('Назва групи оголошень', current['name']).strip()
+        words = st.multiselect(
+            'Ключові слова групи', assignable, default=[word for word in current['words'] if word in active],
+        )
+        st.caption('Якщо ключ уже є в іншій групі, після збереження він переміститься до цієї.')
+        if st.form_submit_button('Зберегти групу', type='primary'):
+            duplicate = any(
+                group_id != selected and group['name'].casefold() == name.casefold()
+                for group_id, group in ad_groups.items()
+            )
+            if not name or duplicate:
+                st.error('Вкажіть непорожню й унікальну назву групи.')
+            else:
+                moved = set(words)
+                for group_id, group in ad_groups.items():
+                    if group_id != selected:
+                        group['words'] = [word for word in group['words'] if word not in moved]
+                current.update(name=name, words=words)
+                builder['revision'] += 1
+                st.rerun()
+
+    st.button('Видалити групу з плану', on_click=remove_group, args=(selected,), key=f'{key}-remove')
+    planned_groups, keyword_sets = [], []
+    for group in ad_groups.values():
+        included = data[data['Keyword'].isin(group['words'])].sort_values(V, ascending=False)
         volume = included[V].sum()
         free = included.loc[included['Ціновий інтент'].eq('Free'), V].sum()
-        rationale = f'Спільна тема «{group}», уточнення «{subgroup}».'
-        if volume > 0 and free / volume >= .5:
-            rationale += ' Переважає Free-інтент. Виділіть його в окремий тест.'
+        rationale = 'Перевірте, чи відповідає одне оголошення наміру цих запитів.'
+        if included.empty:
+            rationale = 'Додайте ключові слова до групи.'
+        elif volume > 0 and free / volume >= .5:
+            rationale = 'Переважає Free-інтент. Розгляньте окремий тест.'
         elif len(included) == 1:
-            rationale += ' У плані один ключ. Перевірте, чи достатньо попиту для окремої групи.'
-        else:
-            rationale += ' Перевірте, чи можна відповісти на ці запити одним оголошенням.'
+            rationale = 'Один ключ. Перевірте, чи достатньо попиту для окремої групи.'
         planned_groups.append({
-            'Кампанія': campaign,
-            'Група оголошень': name,
-            'Ключі': len(included),
-            'Попит': volume,
-            'Score підгрупи': stats['Score'],
-            'Гіпотеза': rationale,
+            'Кампанія': campaign, 'Група оголошень': group['name'],
+            'Ключі': len(included), 'Попит': volume, 'Гіпотеза': rationale,
         })
         keyword_sets.append(included[['Keyword', V]].assign(
-            Кампанія=campaign, **{'Група оголошень': name},
+            Кампанія=campaign, **{'Група оголошень': group['name']},
         ))
-
-    if not planned_groups:
-        st.info('Додайте хоча б один ключ до плану.')
-        return {}
 
     overview = pd.DataFrame(planned_groups)
     keywords = pd.concat(keyword_sets, ignore_index=True)[['Кампанія', 'Група оголошень', 'Keyword', V]]
     st.markdown('**Структура кампанії**')
     show_table(overview.round(2))
-    st.caption('Score підгрупи показано до ручного вилучення ключів із плану. Попит і кількість враховують лише вибрані ключі.')
-    st.markdown('**Ключові слова для запуску**')
-    show_table(keywords)
+    if not keywords.empty:
+        st.markdown('**Ключові слова для запуску**')
+        show_table(keywords)
+    if not campaign:
+        st.info('Вкажіть назву кампанії, щоб додати план до Excel.')
+        return {}
     return {'План кампанії': overview, 'Ключі кампанії': keywords}
 
 

@@ -225,9 +225,10 @@ def import_keywords(content, filename):
     return data.reset_index(drop=True), months
 
 
-def show_footer():
-    st.html("""
-        <footer class="dsl-footer">
+def show_footer(*, fill_screen=True):
+    footer_class = "dsl-footer dsl-footer-bottom" if fill_screen else "dsl-footer"
+    st.html(f"""
+        <footer class="{footer_class}">
             <span class="dsl-brand-mark" aria-hidden="true"></span>
             <span>Dating Semantic Lab</span>
             <span>Developed by Vadym Kuznetsov</span>
@@ -258,6 +259,18 @@ st.html("""
             border: 1px solid rgba(126, 103, 215, .28);
             border-radius: 1.15rem;
             background: linear-gradient(112deg, rgba(123, 90, 230, .15), transparent 65%);
+        }
+        .stMainBlockContainer:has(.dsl-footer-bottom) {
+            display: flex;
+            flex-direction: column;
+            min-height: 100dvh;
+            padding-bottom: 1.25rem;
+        }
+        .stMainBlockContainer:has(.dsl-footer-bottom) > [data-testid="stVerticalBlock"] {
+            flex: 1 0 auto;
+        }
+        [data-testid="stElementContainer"]:has(.dsl-footer-bottom) {
+            margin-top: auto;
         }
         .dsl-footer {
             display: flex; flex-direction: column; align-items: center; gap: .35rem;
@@ -326,7 +339,7 @@ if not upload_view:
             </div>
         """)
         st.button('Завантажити файл', type='primary', on_click=open_upload)
-    show_footer()
+    show_footer(fill_screen=False)
     st.stop()
 
 CACHE_LIMIT = 2 * 1024 * 1024

@@ -145,7 +145,6 @@ def show_group_card(data, summary, levels, weights, coverage):
 
 def campaign_plan(data, groups, dataset_id):
     key = f'builder-{dataset_id}'
-    picker = f'{key}-selected'
     if key not in st.session_state:
         suggested = groups[
             groups['Інтент'].eq('Пошук знайомств') & groups['Score'].notna() & groups['Free %'].lt(50)
@@ -174,11 +173,13 @@ def campaign_plan(data, groups, dataset_id):
             group_id += 1
         ad_groups[group_id] = {'name': f'Ad group {group_id}', 'words': []}
         builder['next_id'] = group_id + 1
-        st.session_state[picker] = group_id
+        builder['selection'] = group_id
+        builder['revision'] += 1
 
     def remove_group(group_id):
         del ad_groups[group_id]
-        st.session_state[picker] = next(iter(ad_groups), None)
+        builder['selection'] = next(iter(ad_groups), None)
+        builder['revision'] += 1
 
     st.subheader('Конструктор кампанії')
     campaign = st.text_input('Назва пошукової кампанії', 'Search | Dating', key=f'campaign-{dataset_id}').strip()
@@ -188,11 +189,15 @@ def campaign_plan(data, groups, dataset_id):
         st.info('Додайте групу оголошень, щоб почати.')
         return {}
 
+    group_ids = list(ad_groups)
+    selection = builder.get('selection', group_ids[0])
     selected = st.selectbox(
-        'Група оголошень для редагування', list(ad_groups),
-        index=list(ad_groups).index(st.session_state.get(picker)) if st.session_state.get(picker) in ad_groups else 0,
-        format_func=lambda group_id: ad_groups[group_id]['name'], key=picker,
+        'Група оголошень для редагування', group_ids,
+        index=group_ids.index(selection),
+        format_func=lambda group_id: ad_groups[group_id]['name'],
+        key=f"{key}-selected-{builder['revision']}",
     )
+    builder['selection'] = selected
     current = ad_groups[selected]
     assignable = data.sort_values(V, ascending=False)['Keyword'].tolist()
     active = set(assignable)

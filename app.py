@@ -249,6 +249,10 @@ upload_view = st.query_params.get('view') == 'upload'
 
 st.html("""
     <style>
+        [data-testid="stThemeSwitcher"],
+        [data-testid="stThemeSwitcher"] + [data-testid="stMainMenuDivider"] {
+            display: none;
+        }
         .st-key-site_header {
             padding: clamp(.75rem, 2vw, 1.25rem);
             border: 1px solid rgba(126, 103, 215, .28);

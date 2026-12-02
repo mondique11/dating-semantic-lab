@@ -229,8 +229,9 @@ def show_footer():
     st.html("""
         <footer class="dsl-footer">
             <span class="dsl-brand-mark" aria-hidden="true"></span>
-            <span>© 2026 Dating Semantic Lab</span>
+            <span>Dating Semantic Lab</span>
             <span>Developed by Vadym Kuznetsov</span>
+            <span>© 2026</span>
         </footer>
     """)
 

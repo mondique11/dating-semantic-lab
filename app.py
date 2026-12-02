@@ -255,8 +255,7 @@ with st.container(key='site_header'):
 if not upload_view:
     st.html("""
         <style>
-            .st-key-home_intro { min-height: 56vh; justify-content: center; }
-            .st-key-home_intro .stButton { display: flex; justify-content: center; }
+            .st-key-home_intro { min-height: 56vh; justify-content: center; align-items: center; }
             .st-key-home_intro h2 { margin: 0; padding: 0; }
         </style>
     """)

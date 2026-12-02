@@ -604,12 +604,23 @@ with ads:
     st.caption('Два RSA на групу: по 15 заголовків і 4 описи. Входження ключів має пріоритет у заголовках 1–4 та описах 1–2.')
     mode = st.radio('Режим', ['Шаблони', 'AI'], horizontal=True)
     is_ai = mode == 'AI'
-    rules = st.text_area(
-        'Власні інструкції' if is_ai else 'Правила шаблонів',
-        '' if is_ai else 'avoid: free, guaranteed\nmax: 30',
-        placeholder='Наприклад, вкажи назву сервісу, особливості пропозиції та бажаний тон.',
-        key=f'rules-{mode}',
-    )
+    if is_ai:
+        rules = st.text_area(
+            'Власні інструкції',
+            placeholder='Наприклад, вкажи назву сервісу, особливості пропозиції та бажаний тон.',
+            key='rules-AI',
+        )
+    else:
+        previous_rules = st.session_state.get('rules-Шаблони', 'avoid: free, guaranteed\nmax: 30')
+        default_rules = '\n'.join(
+            line for line in previous_rules.splitlines() if line.partition(':')[0].strip().lower() != 'count'
+        )
+        rules = st.text_area(
+            'Правила шаблонів',
+            default_rules,
+            help='avoid та include задають вимоги до тексту. max задає ліміт символів заголовка.',
+            key='rsa-template-rules',
+        )
     model = os.getenv('HEADLINES_MODEL')
     api_key = os.getenv('OPENAI_API_KEY')
     if is_ai and not (model and api_key):

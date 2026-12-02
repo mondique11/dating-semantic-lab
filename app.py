@@ -1,3 +1,6 @@
+from collections import deque
+from threading import Lock
+from time import monotonic
 from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
@@ -228,6 +231,24 @@ def campaign_plan(data, groups, dataset_id):
     st.markdown('**Ключові слова для запуску**')
     show_table(keywords)
     return {'План кампанії': overview, 'Ключі кампанії': keywords}
+
+
+@st.cache_resource
+def shared_ai_budget():
+    return deque(), Lock()
+
+
+def reserve_ai_requests(count):
+    usage, lock = shared_ai_budget()
+    with lock:
+        now = monotonic()
+        while usage and now - usage[0] >= 86400:
+            usage.popleft()
+        last_hour = sum(now - timestamp < 3600 for timestamp in usage)
+        if last_hour + count > 20 or len(usage) + count > 60:
+            return False
+        usage.extend([now] * count)
+        return True
 
 
 @st.cache_data(show_spinner=False)
@@ -608,6 +629,7 @@ with ads:
         rules = st.text_area(
             'Власні інструкції для заголовків і описів',
             height=150,
+            max_chars=1500,
             placeholder='Наприклад: спокійний тон, без знаків оклику. У першому RSA зроби акцент на знайомствах поруч, у другому — на спілкуванні.',
             help='Напишіть побажання звичайним текстом. Вони застосовуються до всіх вибраних груп.',
             key='rules-AI',
@@ -626,34 +648,13 @@ with ads:
     model = os.getenv('HEADLINES_MODEL') or 'gpt-4.1-mini'
     api_key = os.getenv('OPENAI_API_KEY')
     base_url = os.getenv('HEADLINES_API_BASE_URL')
-    if is_ai and not api_key:
-        session_key = 'openai-session-credential'
-        entry_key = 'openai-credential-entry'
-        previous_key = st.session_state.pop('session-openai-api-key', '').strip()
-        if previous_key:
-            st.session_state.setdefault(session_key, previous_key)
-
-        def remember_api_key():
-            entered = st.session_state.get(entry_key, '').strip()
-            if entered:
-                st.session_state[session_key] = entered
-            st.session_state[entry_key] = ''
-
-        def replace_api_key():
-            st.session_state.pop(session_key, None)
-
-        api_key = st.session_state.get(session_key, '')
-        base_url = 'https://api.openai.com/v1'
+    for credential_key in ('session-openai-api-key', 'openai-session-credential', 'openai-credential-entry'):
+        st.session_state.pop(credential_key, None)
+    if is_ai:
         if api_key:
-            status, action = st.columns([3, 1], vertical_alignment='center')
-            status.caption('Ключ OpenAI введено для цієї сесії.')
-            action.button('Змінити ключ', on_click=replace_api_key, key='replace-openai-key')
+            st.caption('AI має спільний ліміт: 20 запитів за годину та 60 за 24 години.')
         else:
-            with st.expander('Підключення OpenAI', expanded=True):
-                st.text_input(
-                    'Ключ OpenAI API', type='password', key=entry_key, on_change=remember_api_key,
-                    help='Вставте ключ і натисніть Enter. Запити оплачуються за тарифом вашого API-акаунта.',
-                )
+            st.info('AI-генерація стане доступною після налаштування ключа на сервері.')
     if not targets:
         st.info('Оберіть хоча б одну групу оголошень.')
     st.markdown('**Кількість оголошень і текстів**')
@@ -676,6 +677,8 @@ with ads:
                     if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
                         raise ValueError('Група потребує ручної перевірки перед генерацією.')
                     if is_ai:
+                        if not reserve_ai_requests(2):
+                            raise ValueError('Спільний ліміт AI вичерпано. Спробуйте пізніше або оберіть режим «Шаблони».')
                         headline_prompt = (
                             f'Write {headline_count} natural headlines. The first {min(4, headline_count)} should include '
                             'full keywords or meaningful fragments. Use near you instead of near me.\n' + rules

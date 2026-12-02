@@ -14,6 +14,7 @@ from engine import (
 
 COLUMN_HELP = {
     'Причина виключення': 'Тема запиту, через яку його винесено в мінус-слова.',
+    'Criterion Type': 'Тип відповідності ключа в Google Ads: Exact, Phrase або Broad.',
     'Keyword': 'Пошуковий запит із Google Keyword Planner.',
     'Інтент': 'Загальна мета пошуку. Наприклад, знайти знайомства або конкретний сервіс конкурента.',
     'Група': 'Спільна тема запитів, наприклад локальні знайомства.',
@@ -223,6 +224,27 @@ def campaign_plan(data, groups, dataset_id):
                 builder['revision'] += 1
                 st.rerun()
 
+    match_types = builder.setdefault('match_types', {})
+    if current_words := [word for word in current['words'] if word in active]:
+        st.markdown('**Типи відповідності ключів**')
+        match_rows = pd.DataFrame({
+            'Keyword': current_words,
+            'Criterion Type': [match_types.get(word, 'Exact') for word in current_words],
+        })
+        with st.form(f"{key}-criterion-{selected}-{builder['revision']}"):
+            edited = st.data_editor(
+                match_rows, hide_index=True, disabled=['Keyword'],
+                column_config={
+                    'Criterion Type': st.column_config.SelectboxColumn(
+                        options=['Exact', 'Phrase', 'Broad'], required=True,
+                    ),
+                },
+            )
+            if st.form_submit_button('Зберегти типи відповідності'):
+                match_types.update(zip(edited['Keyword'], edited['Criterion Type']))
+                builder['revision'] += 1
+                st.rerun()
+
     st.button('Видалити групу з плану', on_click=remove_group, args=(selected,), key=f'{key}-remove')
     planned_groups, keyword_sets = [], []
     for group in ad_groups.values():
@@ -241,11 +263,15 @@ def campaign_plan(data, groups, dataset_id):
             'Ключі': len(included), 'Попит': volume, 'Гіпотеза': rationale,
         })
         keyword_sets.append(included[['Keyword', V]].assign(
-            Кампанія=campaign, **{'Група оголошень': group['name']},
+            Кампанія=campaign,
+            **{
+                'Група оголошень': group['name'],
+                'Criterion Type': included['Keyword'].map(match_types).fillna('Exact'),
+            },
         ))
 
     overview = pd.DataFrame(planned_groups)
-    keywords = pd.concat(keyword_sets, ignore_index=True)[['Кампанія', 'Група оголошень', 'Keyword', V]]
+    keywords = pd.concat(keyword_sets, ignore_index=True)[['Кампанія', 'Група оголошень', 'Keyword', 'Criterion Type', V]]
     st.markdown('**Структура кампанії**')
     show_table(overview.round(2))
     if not keywords.empty:

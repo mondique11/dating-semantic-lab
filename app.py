@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from engine import (
-    C, EXCLUDE, H, HIERARCHY, L, SCORE_WEIGHTS, V, Y, ai_headlines, find_patterns, headlines, load, prioritize_headlines,
+    C, EXCLUDE, H, HIERARCHY, L, SCORE_WEIGHTS, V, Y, ai_headlines, descriptions, find_patterns, headlines, load, prioritize_headlines,
     segment, summarize, workbook,
 )
 
@@ -601,23 +601,22 @@ with ads:
         selected_data = data.loc[mask].sort_values(V, ascending=False)
         targets.append(('', cluster, tuple(selected_data['Keyword'])))
 
-    st.caption('Позиції 1–4 зарезервовано для заголовків із повним або частковим входженням ключових слів.')
+    st.caption('На групу: 15 заголовків і 4 описи. Входження ключів має пріоритет у заголовках 1–4 та описах 1–2.')
     mode = st.radio('Режим', ['Шаблони', 'AI'], horizontal=True)
     is_ai = mode == 'AI'
     rules = st.text_area(
         'Власні інструкції' if is_ai else 'Правила шаблонів',
-        '' if is_ai else 'avoid: free, guaranteed\ncount: 5\nmax: 30',
+        '' if is_ai else 'avoid: free, guaranteed\nmax: 30',
         placeholder='Наприклад, вкажи назву сервісу, особливості пропозиції та бажаний тон.',
         key=f'rules-{mode}',
     )
-    count = st.number_input('Кількість заголовків AI', 1, 15, 5) if is_ai else 5
     model = os.getenv('HEADLINES_MODEL')
     api_key = os.getenv('OPENAI_API_KEY')
     if is_ai and not (model and api_key):
         st.info('Для AI адміністратор має налаштувати модель і ключ API.')
     if not targets:
         st.info('Оберіть хоча б одну групу оголошень.')
-    output_context = (dataset_id, tuple(targets), mode, rules, count)
+    output_context = (dataset_id, tuple(targets), mode, rules, 'rsa-15-4')
     if st.button('Згенерувати', disabled=not targets or (is_ai and not (model and api_key))):
         results = []
         if is_ai:
@@ -638,37 +637,55 @@ with ads:
                         + rules
                     )
                     rows = prioritize_headlines(
-                        ai_headlines(client, model, list(keywords[:10]), prompt, count), keywords, count,
+                        ai_headlines(client, model, list(keywords[:10]), prompt, 15), keywords, 15,
+                        fill_remaining=True,
+                    )
+                    descriptions_prompt = (
+                        'Write four standalone descriptions. In the first two, naturally use a full '
+                        'keyword phrase or a meaningful part of it. Use near you instead of near me.\n' + rules
+                    )
+                    description_rows = prioritize_headlines(
+                        ai_headlines(client, model, list(keywords[:10]), descriptions_prompt, 4, descriptions=True),
+                        keywords, 4, priority_slots=2, fill_remaining=True,
                     )
                 else:
-                    rows = headlines(cluster[1], keywords, rules, prioritize_keywords=True)
-                results.append((name, cluster, rows, ''))
+                    rows = headlines(cluster[1], keywords, rules, prioritize_keywords=True, rsa=True)
+                    description_rows = descriptions(cluster[1], keywords, rules)
+                results.append((name, cluster, rows, description_rows, ''))
             except ValueError as error:
-                results.append((name, cluster, [], str(error)))
+                results.append((name, cluster, [], [], str(error)))
             except Exception:
-                results.append((name, cluster, [], 'Не вдалося отримати результат від AI-провайдера.'))
+                results.append((name, cluster, [], [], 'Не вдалося отримати результат від AI-провайдера.'))
         st.session_state['headlines_result'] = (output_context, results)
 
-    columns = ['Позиція', 'Headline', 'Keyword', 'Покриття ключа']
-    result_tables = []
+    result_tables = {'Headline': [], 'Description': []}
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
-        for name, cluster, rows, error in saved[1]:
-            st.markdown('**Заголовки для групи**')
-            st.text(name or ' / '.join(cluster))
+        for name, cluster, rows, description_rows, error in saved[1]:
+            st.subheader(name or ' / '.join(cluster))
             if error:
                 st.warning(error)
                 continue
-            table = pd.DataFrame(rows, columns=columns)
-            if table.empty:
-                st.warning('Жоден варіант не пройшов перевірку. Спробуйте змінити інструкції.')
-                continue
-            table['Символів'] = table['Headline'].str.len()
-            show_table(table)
-            result_tables.append(table.assign(**{'Група оголошень': name, **dict(zip(HIERARCHY, cluster))}))
-    ads_table = pd.concat(result_tables, ignore_index=True) if result_tables else pd.DataFrame(
-        columns=[*columns, 'Символів', 'Група оголошень', *HIERARCHY],
-    )
+            for asset, label, assets, expected in (
+                ('Headline', 'Заголовки', rows, 15),
+                ('Description', 'Описи', description_rows, 4),
+            ):
+                st.markdown(f'**{label} ({len(assets)}/{expected})**')
+                table = pd.DataFrame(assets, columns=['Позиція', asset, 'Keyword', 'Покриття ключа'])
+                if table.empty:
+                    continue
+                table['Символів'] = table[asset].str.len()
+                show_table(table)
+                result_tables[asset].append(
+                    table.assign(**{'Група оголошень': name, **dict(zip(HIERARCHY, cluster))}),
+                )
+
+    ad_sheets = {}
+    for asset, sheet in [('Headline', 'Заголовки'), ('Description', 'Описи')]:
+        tables = result_tables[asset]
+        ad_sheets[sheet] = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(
+            columns=['Позиція', asset, 'Keyword', 'Покриття ключа', 'Символів', 'Група оголошень', *HIERARCHY],
+        )
 
 with overview:
     sheets = {
@@ -678,7 +695,7 @@ with overview:
            for index, level in enumerate(HIERARCHY, 1)},
         **patterns,
         **plan_sheets,
-        'Заголовки': ads_table,
+        **ad_sheets,
         'Налаштування': pd.DataFrame({
             'Параметр': [*weights, 'Покриття ставок, %'],
             'Значення': [*weights.values(), coverage],

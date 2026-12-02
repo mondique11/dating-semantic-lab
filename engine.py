@@ -40,6 +40,10 @@ def headline_match(headline, keyword):
     text = " " + " ".join(re.findall(r"[a-z0-9]+", headline.lower())) + " "
     if " " + " ".join(words) + " " in text:
         return len(words)
+    if (" near me " in " " + " ".join(words) + " " and " near you " in text
+            and set(words) & {'dating', 'singles', 'date'}
+            and set(text.split()) & {'dating', 'singles', 'date'}):
+        return 2
     for size in range(len(words) - 1, 1, -1):
         for index in range(len(words) - size + 1):
             phrase = " " + " ".join(words[index:index + size]) + " "
@@ -49,7 +53,11 @@ def headline_match(headline, keyword):
 
 
 def prioritize_headlines(candidates, keywords, count):
-    remaining = list(dict.fromkeys(candidates))
+    keyword_texts = {tuple(re.findall(r"[a-z0-9]+", word.lower())) for word in keywords}
+    remaining = [
+        candidate for candidate in dict.fromkeys(candidates)
+        if tuple(re.findall(r"[a-z0-9]+", candidate.lower())) not in keyword_texts
+    ]
     covered = set()
     primary = []
     for _ in range(min(4, count)):
@@ -94,20 +102,52 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False):
     break
  if include: candidates=[f'{v} {include}' for v in ['Explore','Discover','Try','Start','Find','Meet','Connect With']]+[include+' Today',include+' Online',include+' Awaits']+[s for s in candidates if include.lower() in s.lower()]
  if prioritize_keywords:
-  keyword_candidates = []
-  for keyword in keywords[:25]:
-   exact = ' '.join(keyword.split()).title()
-   keyword_candidates.extend([exact, f'Explore {exact}', f'Find {exact}'])
-   words = exact.split()
-   for size in range(min(4, len(words) - 1), 1, -1):
-    for index in range(len(words) - size + 1):
-     fragment = words[index:index + size]
-     if fragment[-1].lower() in {'near', 'for', 'in', 'with', 'to', 'of', 'your', 'the', 'and'}:
-      continue
-     phrase = ' '.join(fragment)
-     if re.search(r'\b(dat(?:e|es|ing)|singles|matchmaking|relationships?)\b', phrase, re.I):
-      keyword_candidates.append(phrase)
-  candidates += keyword_candidates
+  tailored = {
+      'Local dating': [
+          'Meet Singles Near You', 'Explore Dating Near You', 'Connect With Local Singles',
+          'Get to Know Local Singles', 'Explore Local Dating Online', 'Looking for Local Dating?',
+      ],
+      'Mature dating': [
+          'Explore Mature Dating Online', 'Meet Other Mature Singles', 'Connect With Senior Singles',
+          'Explore Senior Dating Online', 'Get to Know Mature Singles',
+      ],
+      'International dating': [
+          'Explore International Dating', 'Meet Singles Across Borders', 'Connect With Singles Abroad',
+          'Try Dating Across Borders',
+      ],
+      'Serious relationships': [
+          'Looking for a Relationship?', 'Find Someone to Get to Know', 'Date With a Purpose',
+          'Looking for Something Serious?', 'Explore Dating With Intention',
+      ],
+      'Chat & flirt': [
+          'Chat With Singles Online', 'Get to Know Singles in Chat', 'Start a Chat With Singles',
+          'Meet New People Through Chat',
+      ],
+      'Casual dating': [
+          'Explore Casual Dating Online', 'Meet Singles for Casual Dating', 'Keep Dating Casual',
+      ],
+      'LGBTQ+': [
+          'Explore LGBTQ+ Dating Online', 'Connect With LGBTQ+ Singles',
+          'Explore Gay Dating Online', 'Explore Lesbian Dating Online',
+      ],
+      'Нішеві знайомства': [
+          'Meet Like-Minded Singles', 'Get to Know Singles Like You',
+      ],
+  }
+  candidates = tailored.get(group, []) + [
+      'Explore Online Dating', 'Meet Singles Online', 'Get to Know New People',
+      'Connect With Singles Online', 'Try Online Dating', 'Explore Dating Sites',
+      'Looking for a Dating Site?', 'Looking for Dating Apps?', 'Explore Dating Options',
+      'Meet Someone New', 'Start a Conversation', 'Make New Connections',
+      'Take the First Step Online', 'Discover New Connections', 'Connect at Your Own Pace',
+  ]
+  keyword_text = ' '.join(keywords[:25]).lower()
+  if re.search(r'\b(?:dating|singles) (?:over|after) (?:40|50|60|70)\b', keyword_text):
+   for age in (40, 50, 60, 70):
+    if re.search(rf'\b(?:dating|singles) (?:over|after) {age}\b', keyword_text):
+     candidates.extend([f'Explore Dating Over {age}', f'Meet Singles Over {age}'])
+  if include:
+   candidates.extend([f'Explore {include}', f'Discover {include}', f'{include} Online'])
  valid = [candidate for candidate in dict.fromkeys(candidates)
           if len(candidate) <= limit and not any(word in candidate.lower() for word in avoid)
           and (not include or include.lower() in candidate.lower())]

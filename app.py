@@ -627,14 +627,33 @@ with ads:
     api_key = os.getenv('OPENAI_API_KEY')
     base_url = os.getenv('HEADLINES_API_BASE_URL')
     if is_ai and not api_key:
-        with st.expander('Підключення OpenAI', expanded=True):
-            api_key = st.text_input(
-                'Ключ OpenAI API', type='password', key='session-openai-api-key',
-                help='Ключ діє в поточній сесії. Запити оплачуються за тарифом вашого API-акаунта.',
-            ).strip()
+        session_key = 'openai-session-credential'
+        entry_key = 'openai-credential-entry'
+        previous_key = st.session_state.pop('session-openai-api-key', '').strip()
+        if previous_key:
+            st.session_state.setdefault(session_key, previous_key)
+
+        def remember_api_key():
+            entered = st.session_state.get(entry_key, '').strip()
+            if entered:
+                st.session_state[session_key] = entered
+            st.session_state[entry_key] = ''
+
+        def replace_api_key():
+            st.session_state.pop(session_key, None)
+
+        api_key = st.session_state.get(session_key, '')
         base_url = 'https://api.openai.com/v1'
-    if is_ai and not api_key:
-        st.info('Введіть ключ OpenAI API, щоб згенерувати тексти за власними інструкціями.')
+        if api_key:
+            status, action = st.columns([3, 1], vertical_alignment='center')
+            status.caption('Ключ OpenAI введено для цієї сесії.')
+            action.button('Змінити ключ', on_click=replace_api_key, key='replace-openai-key')
+        else:
+            with st.expander('Підключення OpenAI', expanded=True):
+                st.text_input(
+                    'Ключ OpenAI API', type='password', key=entry_key, on_change=remember_api_key,
+                    help='Вставте ключ і натисніть Enter. Запити оплачуються за тарифом вашого API-акаунта.',
+                )
     if not targets:
         st.info('Оберіть хоча б одну групу оголошень.')
     st.markdown('**Кількість оголошень і текстів**')

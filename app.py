@@ -240,6 +240,8 @@ def shared_ai_budget():
     return deque(), Lock()
 
 
+AI_HOURLY_LIMIT = 100
+AI_DAILY_LIMIT = 100
 AI_LIMIT_MESSAGE = 'Спільний ліміт запитів сайту вичерпано.'
 
 
@@ -250,14 +252,14 @@ def ai_quota(reserve=0):
         while usage and now - usage[0] >= 86400:
             usage.popleft()
         recent = [timestamp for timestamp in usage if now - timestamp < 3600]
-        remaining = max(0, min(20 - len(recent), 60 - len(usage)))
+        remaining = max(0, min(AI_HOURLY_LIMIT - len(recent), AI_DAILY_LIMIT - len(usage)))
         if reserve:
             if reserve > remaining:
                 return False
             usage.extend([now] * reserve)
             return True
-        hour_wait = recent[-20] + 3600 - now if len(recent) >= 20 else 0
-        day_wait = usage[-60] + 86400 - now if len(usage) >= 60 else 0
+        hour_wait = recent[-AI_HOURLY_LIMIT] + 3600 - now if len(recent) >= AI_HOURLY_LIMIT else 0
+        day_wait = usage[-AI_DAILY_LIMIT] + 86400 - now if len(usage) >= AI_DAILY_LIMIT else 0
         return remaining, max(hour_wait, day_wait)
 
 

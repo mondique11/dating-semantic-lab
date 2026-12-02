@@ -227,9 +227,9 @@ def import_keywords(content, filename):
 
 def show_footer():
     st.html("""
-        <footer style="border-top: 1px solid rgba(128,128,128,.24);
-                       padding: 1.1rem 0; text-align: center; font-size: .85rem;">
-            Powered by <a href="https://streamlit.io/">Streamlit</a>
+        <footer class="dsl-footer">
+            <span class="dsl-brand-mark" aria-hidden="true"></span>
+            <span>Powered by <a href="https://streamlit.io/">Streamlit</a></span>
         </footer>
     """)
 
@@ -253,6 +253,14 @@ st.html("""
             border-radius: 1.15rem;
             background: linear-gradient(112deg, rgba(123, 90, 230, .15), transparent 65%);
         }
+        .dsl-footer {
+            display: flex; align-items: center; justify-content: center; gap: .55rem;
+            padding: .8rem 1rem; font-size: .85rem;
+            border: 1px solid rgba(126, 103, 215, .28);
+            border-radius: 1.15rem;
+            background: linear-gradient(112deg, transparent, rgba(123, 90, 230, .15));
+        }
+        .dsl-footer .dsl-brand-mark { transform: scale(.56); margin: -.55rem; }
         .dsl-brand { display: flex; align-items: center; gap: .85rem; }
         .dsl-brand h1 {
             padding: 0; margin: 0;

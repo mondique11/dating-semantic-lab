@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from engine import (
-    C, EXCLUDE, H, HIERARCHY, L, SCORE_WEIGHTS, V, Y, ai_headlines, descriptions, find_patterns, headlines, load, prioritize_headlines,
+    C, EXCLUDE, H, HIERARCHY, L, SCORE_WEIGHTS, V, Y, ai_rsa, descriptions, find_patterns, headlines, load, prioritize_headlines,
     segment, summarize, workbook,
 )
 
@@ -280,42 +280,40 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
     }
 
 
-def fill_ai_assets(client, model, keywords, prompt, count, excluded, *, is_description=False):
-    blocked = {text.casefold() for text in excluded}
-    accepted = []
+def generate_ai_rsa(client, model, keywords, rules, headline_count, description_count,
+                    used_headlines, used_descriptions):
+    if not reserve_ai_requests(1):
+        raise ValueError('Спільний ліміт запитів сайту вичерпано. Спробуйте пізніше або оберіть режим «Шаблони».')
+    headline_assets, description_assets = ai_rsa(
+        client, model, keywords, rules, headline_count + 3, description_count + 2,
+        used_headlines, used_descriptions,
+    )
 
-    def collect(candidates):
-        for candidate in candidates:
-            normalized = candidate.casefold()
-            if normalized not in blocked:
-                accepted.append(candidate)
-                blocked.add(normalized)
-
-    collect(ai_headlines(
-        client, model, list(keywords[:10]), prompt, count + 3, descriptions=is_description,
-    ))
-    def select_assets():
-        return prioritize_headlines(
-            accepted, keywords, count, priority_slots=2 if is_description else 4,
-            fill_remaining=True,
+    def rank_assets():
+        return (
+            prioritize_headlines(headline_assets, keywords, headline_count, fill_remaining=True),
+            prioritize_headlines(
+                description_assets, keywords, description_count, priority_slots=2, fill_remaining=True,
+            ),
         )
 
-    selected = select_assets()
-    if len(selected) < count and reserve_ai_requests(1):
-        missing = count - len(selected)
-        refill_prompt = (
-            'Return additional alternatives only. Follow the same copy requirements. '
-            'Do not repeat these assets: ' + ' | '.join([*excluded, *accepted]) + '\n' + prompt
-        )
+    headlines_rows, descriptions_rows = rank_assets()
+    missing_headlines = headline_count - len(headlines_rows)
+    missing_descriptions = description_count - len(descriptions_rows)
+    if (missing_headlines or missing_descriptions) and reserve_ai_requests(1):
         try:
-            extra = ai_headlines(
-                client, model, list(keywords[:10]), refill_prompt, missing + 3, descriptions=is_description,
+            extra_headlines, extra_descriptions = ai_rsa(
+                client, model, keywords, rules,
+                missing_headlines + 2 if missing_headlines else 0,
+                missing_descriptions + 1 if missing_descriptions else 0,
+                [*used_headlines, *headline_assets], [*used_descriptions, *description_assets],
             )
         except Exception:
-            return selected
-        collect(extra)
-        return select_assets()
-    return selected
+            return headlines_rows, descriptions_rows
+        headline_assets.extend(extra_headlines)
+        description_assets.extend(extra_descriptions)
+        return rank_assets()
+    return headlines_rows, descriptions_rows
 
 
 @st.cache_data(show_spinner=False)
@@ -744,27 +742,9 @@ with ads:
                     if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
                         raise ValueError('Група потребує ручної перевірки перед генерацією.')
                     if is_ai:
-                        if not reserve_ai_requests(2):
-                            raise ValueError('Спільний ліміт AI вичерпано. Спробуйте пізніше або оберіть режим «Шаблони».')
-                        headline_prompt = (
-                            f'Write natural headline candidates, with the first {headline_count} as your primary set. '
-                            f'The first {min(4, headline_count)} should include '
-                            'full keywords or meaningful fragments. Use near you instead of near me.\n' + rules
-                        )
-                        description_prompt = (
-                            f'Write standalone description candidates, with the first {description_count} as your primary set. '
-                            'The first two should naturally '
-                            'include full keywords or meaningful fragments.\n' + rules
-                        )
-                        if variant == 2:
-                            headline_prompt += '\nUse a different angle. Do not repeat: ' + ' | '.join(used_headlines)
-                            description_prompt += '\nUse a different angle. Do not repeat: ' + ' | '.join(used_descriptions)
-                        rows = fill_ai_assets(
-                            client, model, keywords, headline_prompt, headline_count, used_headlines,
-                        )
-                        description_rows = fill_ai_assets(
-                            client, model, keywords, description_prompt, description_count, used_descriptions,
-                            is_description=True,
+                        rows, description_rows = generate_ai_rsa(
+                            client, model, keywords, rules, headline_count, description_count,
+                            used_headlines, used_descriptions,
                         )
                     else:
                         rows = headlines(

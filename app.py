@@ -229,7 +229,9 @@ def show_footer():
     st.html("""
         <footer class="dsl-footer">
             <span class="dsl-brand-mark" aria-hidden="true"></span>
-            <span>Powered by <a href="https://streamlit.io/">Streamlit</a></span>
+            <span>© 2026 Dating Semantic Lab</span>
+            <span aria-hidden="true">·</span>
+            <span>Developed by Vadym Kuznetsov</span>
         </footer>
     """)
 
@@ -254,7 +256,7 @@ st.html("""
             background: linear-gradient(112deg, rgba(123, 90, 230, .15), transparent 65%);
         }
         .dsl-footer {
-            display: flex; align-items: center; justify-content: center; gap: .55rem;
+            display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .55rem;
             padding: .8rem 1rem; font-size: .85rem;
             border: 1px solid rgba(126, 103, 215, .28);
             border-radius: 1.15rem;

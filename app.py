@@ -366,6 +366,70 @@ def import_keywords(content, filename):
     return data.reset_index(drop=True), months
 
 
+def show_rsa_loader(placeholder):
+    placeholder.html("""
+        <style>
+            .dsl-rsa-loader {
+                position: fixed; inset: 0; z-index: 1000; display: grid;
+                place-items: center; background: rgba(12, 10, 20, .55);
+                pointer-events: none;
+            }
+            .dsl-rsa-loader-card {
+                display: grid; justify-items: center; gap: 14px; padding: 24px;
+                color: #f7f3ff; background: #231e30; border-radius: 20px;
+                box-shadow: 0 12px 50px rgba(0, 0, 0, .4);
+            }
+            .dsl-rsa-loader-circle {
+                position: relative; width: 68px; height: 68px;
+                display: grid; place-items: center;
+            }
+            .dsl-rsa-loader-circle::before {
+                content: ""; position: absolute; inset: 0; border-radius: 50%;
+                border: 3px solid #42365a; border-top-color: #b498ff;
+                animation: dsl-rsa-spin 1s linear infinite;
+            }
+            .dsl-rsa-loader-icon {
+                position: absolute; font-size: 23px; line-height: 1;
+                opacity: 0; animation: dsl-rsa-icon 3.6s linear infinite;
+            }
+            .dsl-rsa-loader-icon:nth-child(2) { animation-delay: 1.2s; }
+            .dsl-rsa-loader-icon:nth-child(3) { animation-delay: 2.4s; }
+            .dsl-rsa-ads-mark { width: 32px; height: 30px; }
+            .dsl-rsa-ads-mark i { position: absolute; display: block; border-radius: 8px; }
+            .dsl-rsa-ads-mark i:nth-child(1) {
+                width: 10px; height: 28px; left: 5px; top: 1px;
+                background: #fbbc04; transform: rotate(30deg);
+            }
+            .dsl-rsa-ads-mark i:nth-child(2) {
+                width: 10px; height: 28px; right: 5px; top: 1px;
+                background: #4285f4; transform: rotate(-30deg);
+            }
+            .dsl-rsa-ads-mark i:nth-child(3) {
+                width: 10px; height: 10px; left: 1px; bottom: 1px; background: #34a853;
+            }
+            @keyframes dsl-rsa-spin { to { transform: rotate(360deg); } }
+            @keyframes dsl-rsa-icon {
+                0%, 30% { opacity: 1; }
+                33.333%, 100% { opacity: 0; }
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .dsl-rsa-loader-circle::before, .dsl-rsa-loader-icon { animation: none; }
+                .dsl-rsa-loader-icon:first-child { opacity: 1; }
+            }
+        </style>
+        <div class="dsl-rsa-loader" role="status">
+            <div class="dsl-rsa-loader-card">
+                <div class="dsl-rsa-loader-circle" aria-hidden="true">
+                    <span class="dsl-rsa-loader-icon dsl-rsa-ads-mark"><i></i><i></i><i></i></span>
+                    <span class="dsl-rsa-loader-icon">🔑</span>
+                    <span class="dsl-rsa-loader-icon">📄</span>
+                </div>
+                <span>Генеруємо оголошення…</span>
+            </div>
+        </div>
+    """)
+
+
 def show_footer(*, fill_screen=True):
     footer_class = "dsl-footer dsl-footer-bottom" if fill_screen else "dsl-footer"
     st.html(f"""
@@ -772,53 +836,58 @@ with ads:
     if generate and is_ai:
         generate = ai_quota(reserve=1, generations=True)
     if generate:
-        results = []
-        if is_ai:
-            from openai import OpenAI
-            client = OpenAI(api_key=api_key, base_url=base_url,
-                            timeout=30, max_retries=0)
-        for name, cluster, keywords in targets:
-            variants = []
-            used_headlines, used_descriptions = [], []
-            for variant in range(1, rsa_count + 1):
-                try:
-                    if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
-                        raise ValueError('Група потребує ручної перевірки перед генерацією.')
-                    if is_ai:
-                        rows, description_rows = generate_ai_rsa(
-                            client, model, keywords, rules, headline_count, description_count,
-                            used_headlines, used_descriptions,
-                        )
-                    else:
-                        rows = headlines(
-                            cluster[1], keywords, rules, prioritize_keywords=True, rsa=True,
-                            excluded=used_headlines, rsa_count=headline_count,
-                        )
-                        description_rows = descriptions(
-                            cluster[1], keywords, rules, excluded=used_descriptions, count=description_count,
-                        )
-                    used_headlines.extend(row[1] for row in rows)
-                    used_descriptions.extend(row[1] for row in description_rows)
-                    variants.append((variant, rows, description_rows, ''))
-                except ValueError as error:
-                    variants.append((variant, [], [], str(error)))
-                except Exception as error:
-                    status = getattr(error, 'status_code', None)
-                    code = getattr(error, 'code', None)
-                    message = {
-                        400: 'OpenAI відхилив параметри запиту.',
-                        401: 'OpenAI не прийняв серверний API-ключ.',
-                        403: 'OpenAI відхилив доступ до моделі або проєкту.',
-                        404: 'OpenAI не знайшов налаштовану модель або адресу API.',
-                        429: 'OpenAI тимчасово обмежив частоту запитів.',
-                    }.get(status, 'Не вдалося отримати результат від AI-провайдера.')
-                    if code == 'insufficient_quota':
-                        message = 'OpenAI повідомив, що у проєкті недостатньо доступної квоти. Перевірте Billing на OpenAI Platform.'
-                    elif status in (400, 401, 403, 404, 429):
-                        message += f' (HTTP {status})'
-                    variants.append((variant, [], [], message))
-            results.append((name, cluster, variants))
-        st.session_state['headlines_result'] = (output_context, results)
+        loader = st.empty()
+        show_rsa_loader(loader)
+        try:
+            results = []
+            if is_ai:
+                from openai import OpenAI
+                client = OpenAI(api_key=api_key, base_url=base_url,
+                                timeout=30, max_retries=0)
+            for name, cluster, keywords in targets:
+                variants = []
+                used_headlines, used_descriptions = [], []
+                for variant in range(1, rsa_count + 1):
+                    try:
+                        if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
+                            raise ValueError('Група потребує ручної перевірки перед генерацією.')
+                        if is_ai:
+                            rows, description_rows = generate_ai_rsa(
+                                client, model, keywords, rules, headline_count, description_count,
+                                used_headlines, used_descriptions,
+                            )
+                        else:
+                            rows = headlines(
+                                cluster[1], keywords, rules, prioritize_keywords=True, rsa=True,
+                                excluded=used_headlines, rsa_count=headline_count,
+                            )
+                            description_rows = descriptions(
+                                cluster[1], keywords, rules, excluded=used_descriptions, count=description_count,
+                            )
+                        used_headlines.extend(row[1] for row in rows)
+                        used_descriptions.extend(row[1] for row in description_rows)
+                        variants.append((variant, rows, description_rows, ''))
+                    except ValueError as error:
+                        variants.append((variant, [], [], str(error)))
+                    except Exception as error:
+                        status = getattr(error, 'status_code', None)
+                        code = getattr(error, 'code', None)
+                        message = {
+                            400: 'OpenAI відхилив параметри запиту.',
+                            401: 'OpenAI не прийняв серверний API-ключ.',
+                            403: 'OpenAI відхилив доступ до моделі або проєкту.',
+                            404: 'OpenAI не знайшов налаштовану модель або адресу API.',
+                            429: 'OpenAI тимчасово обмежив частоту запитів.',
+                        }.get(status, 'Не вдалося отримати результат від AI-провайдера.')
+                        if code == 'insufficient_quota':
+                            message = 'OpenAI повідомив, що у проєкті недостатньо доступної квоти. Перевірте Billing на OpenAI Platform.'
+                        elif status in (400, 401, 403, 404, 429):
+                            message += f' (HTTP {status})'
+                        variants.append((variant, [], [], message))
+                results.append((name, cluster, variants))
+            st.session_state['headlines_result'] = (output_context, results)
+        finally:
+            loader.empty()
 
     if quota_placeholder is not None:
         available, wait_seconds = ai_quota(generations=True)

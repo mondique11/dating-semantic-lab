@@ -5,8 +5,12 @@ from time import monotonic
 from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
+import json
 import os
-from urllib.parse import urlsplit
+from secrets import token_urlsafe
+from urllib.error import URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
 
 import pandas as pd
 import streamlit as st
@@ -464,6 +468,101 @@ def show_footer(*, fill_screen=True):
     """)
 
 
+GOOGLE_EXPORT_REDIRECT = 'https://dating-semantic-lab.streamlit.app/'
+GOOGLE_EXPORT_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+GOOGLE_EXPORT_TTL = 600
+
+
+@st.cache_resource
+def pending_google_exports():
+    return {}, Lock()
+
+
+def google_export_config():
+    return os.getenv('GOOGLE_EXPORT_CLIENT_ID'), os.getenv('GOOGLE_EXPORT_CLIENT_SECRET')
+
+
+def google_export_authorization(filename, content, client_id):
+    state = 'dsl-sheets-' + token_urlsafe(32)
+    verifier = token_urlsafe(48)
+    challenge = b64encode(sha256(verifier.encode()).digest(), altchars=b'-_').decode().rstrip('=')
+    pending, lock = pending_google_exports()
+    now = monotonic()
+    with lock:
+        for expired in [key for key, item in pending.items() if item[0] <= now]:
+            del pending[expired]
+        if sum(len(item[3]) for item in pending.values()) + len(content) > 24 * 1024 * 1024:
+            raise ValueError('Зараз забагато активних експортів. Спробуйте за кілька хвилин.')
+        pending[state] = (now + GOOGLE_EXPORT_TTL, verifier, filename, content)
+    query = urlencode({
+        'client_id': client_id, 'redirect_uri': GOOGLE_EXPORT_REDIRECT, 'response_type': 'code',
+        'scope': GOOGLE_EXPORT_SCOPE, 'state': state, 'code_challenge': challenge,
+        'code_challenge_method': 'S256', 'prompt': 'select_account',
+    })
+    return 'https://accounts.google.com/o/oauth2/v2/auth?' + query
+
+
+def create_google_sheet(code, verifier, filename, content, client_id, client_secret):
+    token_request = Request(
+        'https://oauth2.googleapis.com/token',
+        data=urlencode({
+            'client_id': client_id, 'client_secret': client_secret, 'code': code,
+            'code_verifier': verifier, 'redirect_uri': GOOGLE_EXPORT_REDIRECT,
+            'grant_type': 'authorization_code',
+        }).encode(),
+        headers={'Content-Type': 'application/x-www-form-urlencoded'},
+    )
+    with urlopen(token_request, timeout=20) as response:
+        access_token = json.load(response)['access_token']
+
+    boundary = token_urlsafe(24)
+    metadata = json.dumps({
+        'name': filename.removesuffix('.xlsx'),
+        'mimeType': 'application/vnd.google-apps.spreadsheet',
+    })
+    body = (
+        f'--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n'
+        f'--{boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n'
+    ).encode() + content + f'\r\n--{boundary}--\r\n'.encode()
+    request = Request(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
+        data=body,
+        headers={'Authorization': f'Bearer {access_token}', 'Content-Type': f'multipart/related; boundary={boundary}'},
+    )
+    with urlopen(request, timeout=30) as response:
+        sheet_id = json.load(response)['id']
+    return f'https://docs.google.com/spreadsheets/d/{sheet_id}/edit'
+
+
+def show_google_export_result(state):
+    st.subheader('Експорт у Google Sheets')
+    pending, lock = pending_google_exports()
+    with lock:
+        item = pending.get(state)
+    if st.query_params.get('error'):
+        with lock:
+            pending.pop(state, None)
+        st.info('Авторизацію Google скасовано.')
+    elif not item or item[0] <= monotonic():
+        st.warning('Посилання для експорту прострочене або вже використане.')
+    elif st.query_params.get('code'):
+        st.write(f'Створити таблицю «{item[2].removesuffix(".xlsx")}» в обраному Google Drive?')
+        if st.button('Створити таблицю', type='primary'):
+            with lock:
+                item = pending.pop(state, None)
+            if not item or item[0] <= monotonic():
+                st.warning('Посилання для експорту прострочене або вже використане.')
+            else:
+                try:
+                    with st.spinner('Створюємо таблицю…'):
+                        link = create_google_sheet(st.query_params['code'], *item[1:], *google_export_config())
+                    st.link_button('Відкрити в Google Sheets', link, type='primary')
+                except (URLError, TimeoutError, ValueError, KeyError):
+                    st.error('Не вдалося створити таблицю. Почніть експорт знову або завантажте Excel.')
+    st.link_button('Повернутися до застосунку', GOOGLE_EXPORT_REDIRECT)
+    st.stop()
+
+
 def open_upload():
     st.query_params['view'] = 'upload'
 
@@ -550,6 +649,10 @@ with st.container(key='site_header'):
     """)
     if upload_view:
         navigation.button('На головну', on_click=open_home, width='stretch')
+
+google_export_state = st.query_params.get('state', '')
+if google_export_state.startswith('dsl-sheets-'):
+    show_google_export_result(google_export_state)
 
 if not upload_view:
     st.html("""
@@ -1008,10 +1111,21 @@ with ads:
             launch_sheets = campaign_export_sheets(planned, ad_sheets['Заголовки'], ad_sheets['Описи'], destinations)
             first_url = next(iter(destinations.values()))['Final URL']
             filename = campaign_filename(first_url)
-            st.download_button(
-                f'Завантажити {filename}', workbook(launch_sheets), filename,
+            content = workbook(launch_sheets)
+            excel_export, google_export = st.columns(2)
+            excel_export.download_button(
+                f'Завантажити {filename}', content, filename,
                 mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             )
+            client_id, client_secret = google_export_config()
+            with google_export:
+                if st.button('Експорт у Google Sheets', disabled=not (client_id and client_secret),
+                             help='Потрібне підключення Google OAuth.') and client_id and client_secret:
+                    try:
+                        link = google_export_authorization(filename, content, client_id)
+                        st.link_button('Продовжити з Google', link, type='primary')
+                    except ValueError as error:
+                        st.warning(str(error))
 
 with overview:
     sheets = {

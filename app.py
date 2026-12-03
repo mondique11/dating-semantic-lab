@@ -1063,9 +1063,13 @@ with ads:
         ad_sheets[sheet] = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(
             columns=['Позиція', asset, 'Символів', 'RSA', 'Група оголошень', *HIERARCHY],
         )
-    if source_type == 'Групи з плану кампанії' and all(not sheet.empty for sheet in ad_sheets.values()):
+    st.subheader('Експорт структури й оголошень')
+    if source_type != 'Групи з плану кампанії':
+        st.info('Додайте групу у вкладці «План кампанії», потім оберіть «Групи з плану кампанії» і згенеруйте RSA.')
+    elif any(sheet.empty for sheet in ad_sheets.values()):
+        st.info('Згенеруйте заголовки й описи для вибраних груп, щоб підготувати файл для експорту.')
+    else:
         export_groups = ad_sheets['Заголовки']['Група оголошень'].drop_duplicates().tolist()
-        st.subheader('Експорт структури й оголошень')
         st.caption('Файл містить ключі та RSA лише для груп зі згенерованими заголовками й описами.')
         common_url = st.text_input(
             'Final URL для всіх груп', placeholder='https://example.com/', key=f'campaign-final-url-{dataset_id}',
@@ -1106,7 +1110,7 @@ with ads:
                     'Path 2': row['Path 2'].strip() or common_path_2,
                 }
         if len(destinations) < len(export_groups):
-            st.info('Вкажіть дійсну Final URL для кожної групи або одну спільну адресу.')
+            st.info('Щоб завантажити Excel або відкрити Google Sheets, вкажіть спільну Final URL або адресу для кожної групи. Адреса має починатися з https:// або http://.')
         else:
             launch_sheets = campaign_export_sheets(planned, ad_sheets['Заголовки'], ad_sheets['Описи'], destinations)
             first_url = next(iter(destinations.values()))['Final URL']

@@ -479,7 +479,17 @@ def pending_google_exports():
 
 
 def google_export_config():
-    return os.getenv('GOOGLE_EXPORT_CLIENT_ID'), os.getenv('GOOGLE_EXPORT_CLIENT_SECRET')
+    try:
+        top_level = st.secrets
+        google_settings = top_level.get('google_export', {})
+    except FileNotFoundError:
+        top_level = google_settings = {}
+
+    def get_setting(key):
+        value = top_level.get(key) or google_settings.get(key) or os.getenv(key)
+        return value.strip() if isinstance(value, str) else None
+
+    return get_setting('GOOGLE_EXPORT_CLIENT_ID'), get_setting('GOOGLE_EXPORT_CLIENT_SECRET')
 
 
 def google_export_authorization(filename, content, client_id):
@@ -1123,8 +1133,9 @@ with ads:
             )
             client_id, client_secret = google_export_config()
             with google_export:
-                if st.button('Експорт у Google Sheets', disabled=not (client_id and client_secret),
-                             help='Потрібне підключення Google OAuth.') and client_id and client_secret:
+                if not (client_id and client_secret):
+                    st.caption('Експорт у Google Sheets стане доступним після підключення облікових даних Google OAuth.')
+                if st.button('Експорт у Google Sheets', disabled=not (client_id and client_secret)) and client_id and client_secret:
                     try:
                         link = google_export_authorization(filename, content, client_id)
                         st.link_button('Продовжити з Google', link, type='primary')

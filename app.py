@@ -324,9 +324,13 @@ def generate_ai_rsa(client, model, keywords, rules, headline_count, description_
 
     def rank_assets():
         return (
-            prioritize_headlines(headline_assets, keywords, headline_count, fill_remaining=True),
+            prioritize_headlines(
+                headline_assets, keywords, headline_count, fill_remaining=True,
+                preserve_order=True, excluded=used_headlines,
+            ),
             prioritize_headlines(
                 description_assets, keywords, description_count, priority_slots=2, fill_remaining=True,
+                preserve_order=True, excluded=used_descriptions,
             ),
         )
 
@@ -741,7 +745,11 @@ with ads:
                 '- Рекламуємо сайт знайомств. Без згадок про застосунки, завантаження, '
                 'встановлення та магазини застосунків.\n'
                 '- У перших чотирьох заголовках і перших двох описах пріоритет мають '
-                'природні формулювання, що повністю або частково охоплюють ключі групи.'
+                'природні формулювання, що повністю або частково охоплюють ключі групи.\n'
+                '- Заголовки 5–7: мотиви. 8–10: сценарії. 11–13: заклики до дії. '
+                '14: перевага сайту. 15: додатковий сценарій.\n'
+                '- Опис 3: як почати. Опис 4: інший мотив і заклик до дії.\n'
+                '- Без відомих назв конкурентів і близьких повторів.'
             )
     model = os.getenv('HEADLINES_MODEL') or 'gpt-4.1-mini'
     api_key = os.getenv('OPENAI_API_KEY')

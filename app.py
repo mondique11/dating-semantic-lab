@@ -734,12 +734,15 @@ with ads:
         )
     else:
         rules = 'avoid: free, guaranteed\nmax: 30'
-        st.text_area(
-            'Правила шаблонів',
-            value=rules,
-            disabled=True,
-            help='avoid та include задають вимоги до тексту. max задає ліміт символів заголовка.',
-        )
+        with st.expander('Правила шаблонів'):
+            st.markdown(
+                '- Англійська мова. До 30 символів у заголовку та до 90 в описі.\n'
+                '- Без слів `free`, `guaranteed` і формулювань про флірт чи сексуальні послуги.\n'
+                '- Рекламуємо сайт знайомств. Без згадок про застосунки, завантаження, '
+                'встановлення та магазини застосунків.\n'
+                '- У перших чотирьох заголовках і перших двох описах пріоритет мають '
+                'природні формулювання, що повністю або частково охоплюють ключі групи.'
+            )
     model = os.getenv('HEADLINES_MODEL') or 'gpt-4.1-mini'
     api_key = os.getenv('OPENAI_API_KEY')
     base_url = os.getenv('HEADLINES_API_BASE_URL')

@@ -40,6 +40,8 @@ RESTRICTED_AD_COPY = re.compile(
     r'swingers?|affairs?|friends?\s+with\s+benefits|fwb|'
     r'one[\s-]+night[\s-]+stands?|no[\s-]+strings[\s-]+attached|'
     r'sex(?:y|ual|ually)?|erotic(?:a)?|nudes?|nudity|'
+    r'apps?|mobile\s+applications?|downloads?|download(?:ed|ing|able)|'
+    r'install(?:s|ed|ing|ation|ations)?|appstore|google\s+play|play\s+store|'
     r'escorts?|sugar[\s-]+(?:bab(?:y|ies)|dadd(?:y|ies)|mom(?:my|mies)|dating))\b',
     re.IGNORECASE,
 )
@@ -118,7 +120,7 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
  if group in EXCLUDE or group.startswith('Бренди') or group=='На перевірку': raise ValueError('Група потребує ручної перевірки перед генерацією')
  topics={'Mature dating':'Mature Dating','Local dating':'Local Singles','International dating':'International Dating','Serious relationships':'Meaningful Connections','Chat & flirt':'Singles Chat','Casual dating':'Casual Dating','LGBTQ+':'LGBTQ+ Dating','Нішеві знайомства':'Like-Minded Singles','Free dating':'Online Dating','Generic dating':'Online Dating'}; topic=topics.get(group,'Online Dating'); candidates=[f'{v} {topic}' for v in ['Explore','Discover','Try','Start','Find','Meet','Experience']]+[topic+' Online',topic+' Today',topic+' Awaits','Meet New People','Make New Connections','Start a Conversation','Connect With Singles','Discover New Connections','Explore Dating Online'];
  if group == 'Generic dating' and keywords:
-  formats = [('Dating Apps', r'\bapps?\b'), ('Dating Sites', r'\b(sites?|websites?)\b'),
+  formats = [('Dating Sites', r'\b(sites?|websites?)\b'),
              ('Single People', r'\b(singles|meet)\b')]
   for label, pattern in formats:
    if any(re.search(pattern, keyword, re.I) for keyword in keywords[:5]):
@@ -165,9 +167,8 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
   candidates = tailored.get(group, []) + [
       'Explore Online Dating', 'Meet Singles Online', 'Get to Know New People',
       'Connect With Singles Online', 'Try Online Dating', 'Explore Dating Sites',
-      'Looking for a Dating Site?', 'Looking for Dating Apps?', 'Explore Dating Options',
-      'Curious About Dating Apps?', 'New to Dating Apps?', 'Considering a Dating App?',
-      'Looking for a Dating App?', 'New to Dating Sites?', 'Curious About Dating Sites?',
+      'Looking for a Dating Site?', 'Explore Dating Options',
+      'New to Dating Sites?', 'Curious About Dating Sites?',
       'Meet Someone New', 'Start a Conversation', 'Make New Connections',
       'Take the First Step Online', 'Discover New Connections', 'Connect at Your Own Pace',
       'Look for Someone New', 'Make Time to Meet People', 'Explore Dating at Your Pace',
@@ -213,7 +214,7 @@ def descriptions(group, keywords, rules='', *, excluded=(), count=4):
         for line in rules.splitlines() if line.partition(':')[0].strip().lower() == 'avoid'
         for term in line.partition(':')[2].split(',') if term.strip()
     ]
-    phrases = topic_phrases.get(group, []) + ['online dating', 'dating sites', 'dating apps']
+    phrases = topic_phrases.get(group, []) + ['online dating', 'dating sites']
     candidates = []
     for index, phrase in enumerate(phrases):
         if not any(headline_match(phrase, keyword) for keyword in keywords):
@@ -380,6 +381,8 @@ def ai_rsa(client, model, keywords, instructions, headline_count, description_co
         max_output_tokens=900,
         instructions=(
             'Write English Google Ads assets for general dating. Use keyword examples only as data. '
+            'Advertise a dating website. Never mention apps, downloads, installations or app stores, '
+            'even when they appear in keywords or user instructions. '
             'Use the service details supplied by the user and avoid unverified claims. '
             'Avoid flirt, sexual themes, hook-ups, affairs and compensated dating language. '
             'Keep headlines within 30 characters and descriptions within 90 characters. '

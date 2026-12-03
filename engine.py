@@ -47,9 +47,15 @@ RESTRICTED_AD_COPY = re.compile(
 )
 
 
+COMPETITOR_AD_COPY = re.compile(
+    next(pattern for group, pattern in RULES if group == 'Бренди').replace(r'\.', r'\s+'),
+    re.IGNORECASE,
+)
+
+
 def allowed_ad_copy(text):
     normalized = re.sub(r'[\W_]+', ' ', text)
-    return not RESTRICTED_AD_COPY.search(normalized)
+    return not (RESTRICTED_AD_COPY.search(normalized) or COMPETITOR_AD_COPY.search(normalized))
 
 
 def headline_match(headline, keyword):
@@ -73,19 +79,32 @@ def headline_match(headline, keyword):
     return 0
 
 
-def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_remaining=False):
+def copy_signature(text):
+    words = re.findall(r'[a-z0-9]+', text.casefold())
+    synonyms = {
+        'explore': 'browse', 'discover': 'browse', 'view': 'browse',
+        'start': 'begin', 'try': 'begin', 'people': 'person',
+        'profiles': 'profile', 'conversations': 'conversation',
+    }
+    return frozenset(synonyms.get(word, word) for word in words
+                     if word not in {'a', 'an', 'the', 'today', 'now'})
+
+
+def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_remaining=False,
+                         role_pools=(), preserve_order=False, excluded=()):
     keyword_texts = {tuple(re.findall(r"[a-z0-9]+", word.lower())) for word in keywords}
     remaining = [
         candidate for candidate in dict.fromkeys(candidates)
         if tuple(re.findall(r"[a-z0-9]+", candidate.lower())) not in keyword_texts
     ]
+    seen = {copy_signature(text) for text in excluded}
     covered = set()
     primary = []
     for _ in range(min(priority_slots, count)):
         matches = [
             ((size == len(re.findall(r"[a-z0-9]+", keyword.lower())),
               size, -index), headline, keyword, size)
-            for headline in remaining
+            for headline in remaining if copy_signature(headline) not in seen
             for index, keyword in enumerate(keywords)
             if keyword not in covered and (size := headline_match(headline, keyword))
         ]
@@ -94,14 +113,57 @@ def prioritize_headlines(candidates, keywords, count, *, priority_slots=4, fill_
         (full, _, _), headline, keyword, _ = max(matches, key=lambda match: match[0])
         primary.append((len(primary) + 1, headline, keyword, 'Повне' if full else 'Часткове'))
         remaining.remove(headline)
+        seen.add(copy_signature(headline))
         covered.add(keyword)
-    if fill_remaining:
+    if fill_remaining and not preserve_order:
         remaining.sort(key=lambda text: any(headline_match(text, keyword) for keyword in keywords))
+    available = set(remaining)
     first_available = len(primary) + 1 if fill_remaining else min(priority_slots, count) + 1
-    return primary + [
-        (position, headline, '', '')
-        for position, headline in enumerate(remaining[:count - first_available + 1], start=first_available)
-    ]
+    for position in range(first_available, count + 1):
+        role = position - priority_slots - 1
+        preferred = role_pools[role] if 0 <= role < len(role_pools) else ()
+        chosen = next((text for text in preferred if text in available
+                       and copy_signature(text) not in seen), None)
+        if chosen is None:
+            chosen = next((text for text in remaining if text in available
+                           and copy_signature(text) not in seen), None)
+        if chosen is None:
+            break
+        seen.add(copy_signature(chosen))
+        available.remove(chosen)
+        primary.append((position, chosen, '', ''))
+    return primary
+
+
+# Ordered alternatives for headline positions 5–15. Each position has a
+# different purpose, and a website-only fallback for unspecified features.
+HEADLINE_ROLES = (
+    ('Meet Someone New', 'Find a New Connection', 'Make Room for New People'),
+    ('Date With Intention', 'Look for Something Real', 'Get Clear on What You Want'),
+    ('Connect at Your Own Pace', 'Take Dating One Step at a Time', 'Make Dating Work for You'),
+    ('Explore Dating From Home', 'Try Dating Online', 'Get to Know People Online'),
+    ('Find Someone to Talk To', 'Meet People You Can Relate To', 'Look for Common Ground'),
+    ('See Who You Might Meet', 'Get to Know Other Singles', 'Meet People Who Interest You'),
+    ('Start a Conversation', 'Say Hello to Someone New', 'Make Your First Move Online'),
+    ('Take the First Step Online', 'Get Started With Dating', 'Give Online Dating a Try'),
+    ('Explore Dating Options', 'See What Dating Has to Offer', 'Find Your Way to Connect'),
+    ('An Online Dating Website', 'Dating Through Your Browser', 'Meet Singles on the Web'),
+    ('Make Time to Meet People', 'See Where Dating Takes You', 'Make Space for a Connection'),
+)
+
+
+DESCRIPTION_ROLES = (
+    (
+        'Start with online dating and take time to get to know someone new.',
+        'Explore dating on the web and see who you would like to get to know.',
+        'Take a first step online and decide who you would like to meet.',
+    ),
+    (
+        'Looking to make room for someone new? Give online dating a try when you are ready.',
+        'Make time for a new connection. See who you might enjoy getting to know.',
+        'Find out where a conversation could lead. Explore dating at your own pace.',
+    ),
+)
 
 
 def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, excluded=(), rsa_count=15):
@@ -189,13 +251,18 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
      candidates.extend([f'Explore Dating Over {age}', f'Meet Singles Over {age}'])
   if include:
    candidates.extend([f'Explore {include}', f'Discover {include}', f'{include} Online'])
+ if rsa:
+  candidates.extend(text for role in HEADLINE_ROLES for text in role)
  blocked = {text.casefold() for text in excluded}
  valid = [candidate for candidate in dict.fromkeys(candidates)
           if len(candidate) <= limit and allowed_ad_copy(candidate)
           and candidate.casefold() not in blocked
           and not any(word in candidate.lower() for word in avoid)
           and (not include or include.lower() in candidate.lower())]
- return prioritize_headlines(valid, keywords, count, fill_remaining=rsa) if prioritize_keywords else valid[:count]
+ if prioritize_keywords:
+  return prioritize_headlines(valid, keywords, count, fill_remaining=rsa,
+                              role_pools=HEADLINE_ROLES if rsa else (), excluded=excluded)
+ return valid[:count]
 
 
 def descriptions(group, keywords, rules='', *, excluded=(), count=4):
@@ -237,13 +304,15 @@ def descriptions(group, keywords, rules='', *, excluded=(), count=4):
         'Make room for new conversations. Explore dating on your own terms.',
         'See who catches your interest and take the next step when you feel ready.',
     ])
+    candidates.extend(text for role in DESCRIPTION_ROLES for text in role)
     blocked = {text.casefold() for text in excluded}
     valid = [
         text for text in candidates
         if len(text) <= 90 and allowed_ad_copy(text) and text.casefold() not in blocked
         and not any(term in text.lower() for term in avoid)
     ]
-    return prioritize_headlines(valid, keywords, count, priority_slots=2, fill_remaining=True)
+    return prioritize_headlines(valid, keywords, count, priority_slots=2, fill_remaining=True,
+                                role_pools=DESCRIPTION_ROLES, excluded=excluded)
 
 
 def segment(keyword):
@@ -386,7 +455,14 @@ def ai_rsa(client, model, keywords, instructions, headline_count, description_co
             'Use the service details supplied by the user and avoid unverified claims. '
             'Avoid flirt, sexual themes, hook-ups, affairs and compensated dating language. '
             'Keep headlines within 30 characters and descriptions within 90 characters. '
-            'Naturally cover different keywords in the first four headlines and first two descriptions. '
+            'Never use competitor names or misspellings intended to evoke a competitor. '
+            'Naturally cover different keywords in headline slots 1–4 and description slots 1–2. '
+            'Use headlines 5–7 for different motivations, 8–10 for real website use cases, '
+            '11–13 for distinct calls to action, 14 for a verified benefit, and 15 for the '
+            'advertised brand if provided or a new use case. '
+            'Use description 3 for how to get started and description 4 for a different motivation and CTA. '
+            'Use a relevant fallback when a keyword or website feature cannot be used honestly. '
+            'Keep assets in role order. Append any extra candidates after the main set. '
             'Use near you instead of near me. Keep every asset meaningful on its own. '
             'Use a different angle from prior assets and do not repeat them. '
             'Return only a JSON object with arrays of strings named headlines and descriptions.'

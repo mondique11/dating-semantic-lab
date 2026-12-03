@@ -171,25 +171,47 @@ def campaign_plan(data, groups, dataset_id):
     by_path = data[data['Інтент'].eq('Пошук знайомств')].groupby(['Група', 'Підгрупа'], sort=False)
     keyword_sets = []
     planned_groups = []
-    types = st.session_state.setdefault(f'campaign-match-types-{dataset_id}', {})
+    match_options = ['Exact', 'Phrase', 'Broad']
+    legacy_types = st.session_state.get(f'campaign-match-types-{dataset_id}', {})
+    group_types = st.session_state.setdefault(f'campaign-group-match-types-{dataset_id}', {})
+    overrides = st.session_state.setdefault(f'campaign-keyword-match-types-{dataset_id}', {})
+    revisions = st.session_state.setdefault(f'campaign-match-editor-revisions-{dataset_id}', {})
+
+    def criterion_types(path, keywords):
+        if path in group_types:
+            return keywords.map(overrides.get(path, {})).fillna(group_types[path])
+        return keywords.map(overrides.get(path, {})).fillna(keywords.map(legacy_types)).fillna('Exact')
+
     with st.expander('Типи відповідності ключів'):
         path = st.selectbox(
-            'Група для редагування типів', selected, format_func=' / '.join,
+            'Група оголошень для налаштування', selected, format_func=' / '.join,
             key=f'campaign-criterion-group-{dataset_id}',
         )
+        with st.form(f'campaign-group-criterion-{dataset_id}-{path!r}'):
+            criterion = st.selectbox(
+                'Criterion Type для групи', match_options,
+                index=match_options.index(group_types.get(path, 'Exact')),
+                help='Застосовується до всіх ключів вибраної групи та замінює їхні попередні типи.',
+            )
+            if st.form_submit_button('Застосувати до всіх ключів групи'):
+                group_types[path] = criterion
+                overrides.pop(path, None)
+                revisions[path] = revisions.get(path, 0) + 1
+                st.success(f'Для всіх ключів групи встановлено {criterion}.')
+
         rows = by_path.get_group(path)[['Keyword']].copy().reset_index(drop=True)
-        rows['Criterion Type'] = rows['Keyword'].map(types).fillna('Exact')
-        with st.form(f'campaign-criterion-{dataset_id}-{path!r}'):
+        rows['Criterion Type'] = criterion_types(path, rows['Keyword'])
+        with st.form(f'campaign-criterion-{dataset_id}-{path!r}-{revisions.get(path, 0)}'):
             edited = st.data_editor(
                 rows, hide_index=True, disabled=['Keyword'],
                 column_config={
                     'Criterion Type': st.column_config.SelectboxColumn(
-                        options=['Exact', 'Phrase', 'Broad'], required=True,
+                        options=match_options, required=True,
                     ),
                 },
             )
             if st.form_submit_button('Зберегти типи відповідності'):
-                types.update(zip(edited['Keyword'], edited['Criterion Type']))
+                overrides[path] = dict(zip(edited['Keyword'], edited['Criterion Type']))
                 st.success('Типи відповідності збережено.')
 
     for group, subgroup in selected:
@@ -218,7 +240,7 @@ def campaign_plan(data, groups, dataset_id):
         keyword_sets.append(included[['Keyword', V]].assign(
             Кампанія=campaign, **{
                 'Група оголошень': name,
-                'Criterion Type': included['Keyword'].map(types).fillna('Exact'),
+                'Criterion Type': criterion_types((group, subgroup), included['Keyword']),
             },
         ))
 

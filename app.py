@@ -99,15 +99,32 @@ def show_group_card(data, summary, levels, weights, coverage):
     row[1].metric('Частка Free', f"{stats['Free %']:.1f}%")
     row[2].metric('Opportunity Score', format_metric(stats['Score'], '.1f'))
 
-    top = matching[['Keyword', V]].nlargest(5, V).copy()
+    show_all = st.checkbox('Показати всі ключові слова групи') if len(matching) > 5 else False
+    currency_columns = ['Currency'] if len(currencies) > 1 else []
+    keywords = matching[['Keyword', V, L, H, *currency_columns]].sort_values(
+        V, ascending=False, kind='stable',
+    )
+    visible = (keywords if show_all else keywords.head(5)).copy()
     volume = stats['Попит']
-    top['Частка попиту, %'] = top[V].div(volume).mul(100) if volume > 0 else float('nan')
+    visible['Частка попиту, %'] = visible[V].div(volume).mul(100).round(1) if volume > 0 else float('nan')
+    currency_suffix = f', {currencies[0]}' if len(currencies) == 1 else ''
     demand, scoring = st.columns(2)
     with demand:
         st.markdown('**Що формує попит**')
-        show_table(top.round(1))
+        st.dataframe(
+            visible, hide_index=True,
+            column_config={
+                **column_help(visible.columns),
+                L: st.column_config.NumberColumn(
+                    f'CPC · нижня оцінка{currency_suffix}', format='%.2f', help=COLUMN_HELP[L],
+                ),
+                H: st.column_config.NumberColumn(
+                    f'CPC · верхня оцінка{currency_suffix}', format='%.2f', help=COLUMN_HELP[H],
+                ),
+            },
+        )
         if volume > 0:
-            st.caption(f'Ці запити формують {top[V].sum() / volume:.1%} попиту групи.')
+            st.caption(f'Ці запити формують {visible[V].sum() / volume:.1%} попиту групи.')
     with scoring:
         st.markdown('**З чого складається Score**')
         if pd.notna(stats['Score']):

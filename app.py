@@ -1039,11 +1039,6 @@ with overview:
 if data.empty:
     with overview:
         st.info('Усі запити виключено з аналізу. Перегляньте їх у вкладці «Нерелевантні запити».')
-        st.download_button(
-            'Завантажити Excel', workbook({'Мінус-слова': negative_words}),
-            'dating-semantic-lab.xlsx',
-            mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        )
     show_footer()
     st.stop()
 
@@ -1335,24 +1330,5 @@ with ads:
                         st.link_button('Продовжити з Google', link, type='primary')
                     except ValueError as error:
                         st.warning(str(error))
-
-with overview:
-    sheets = {
-        'Ключові слова': data,
-        'Мінус-слова': negative_words,
-        **{level: summarize(data, months, index, weights, coverage)
-           for index, level in enumerate(HIERARCHY, 1)},
-        **patterns,
-        **plan_sheets,
-        **ad_sheets,
-        'Налаштування': pd.DataFrame({
-            'Параметр': [*weights, 'Покриття ставок, %'],
-            'Значення': [*weights.values(), coverage],
-        }),
-    }
-    st.download_button(
-        'Завантажити Excel', workbook(sheets), 'dating-semantic-lab.xlsx',
-        mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    )
 
 show_footer()

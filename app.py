@@ -77,7 +77,13 @@ def show_table(data):
     st.dataframe(data, hide_index=True, column_config=column_help(data.columns))
 
 
-def show_group_card(data, summary, levels, weights, coverage):
+def exclude_checked_keywords(editor_key, exclusion_key, keywords):
+    edits = st.session_state[editor_key]['edited_rows']
+    excluded = st.session_state.setdefault(exclusion_key, set())
+    excluded.update(keywords[index] for index, row in edits.items() if row.get('До мінус-слів'))
+
+
+def show_group_card(data, summary, levels, weights, coverage, exclusion_key):
     st.subheader('Картка групи')
     clusters = list(summary[levels].itertuples(index=False, name=None))
     cluster = st.selectbox('Група для детального перегляду', clusters, format_func=' / '.join)
@@ -111,10 +117,19 @@ def show_group_card(data, summary, levels, weights, coverage):
     demand, scoring = st.columns(2)
     with demand:
         st.markdown('**Що формує попит**')
-        st.dataframe(
-            visible, hide_index=True,
+        keywords_shown = tuple(visible['Keyword'])
+        editor_id = sha256(repr(keywords_shown).encode()).hexdigest()
+        editor_key = f'{exclusion_key}-demand-{editor_id}'
+        st.data_editor(
+            visible.assign(**{'До мінус-слів': False}), hide_index=True,
+            disabled=list(visible.columns), key=editor_key,
+            on_change=exclude_checked_keywords,
+            args=(editor_key, exclusion_key, keywords_shown),
             column_config={
                 **column_help(visible.columns),
+                'До мінус-слів': st.column_config.CheckboxColumn(
+                    help='Виключити ключове слово з аналізу та плану кампанії.',
+                ),
                 L: st.column_config.NumberColumn(
                     f'CPC · нижня оцінка{currency_suffix}', format='%.2f', help=COLUMN_HELP[L],
                 ),
@@ -891,14 +906,8 @@ with editing:
         values = assignments[label].astype('string').str.strip()
         data[label] = values.mask(values.eq('')).fillna(original[label])
 
-with negatives_tab:
-    manual_negatives = st.multiselect(
-        'Додати ключові слова до нерелевантних',
-        options=sorted(original['Keyword'].drop_duplicates(), key=str.casefold),
-        key=f'manual-negatives-{dataset_id}',
-        placeholder='Знайдіть ключове слово у файлі',
-        help='Вибрані слова вилучаються з аналізу й плану кампанії. Приберіть слово зі списку, щоб скасувати ручне виключення.',
-    )
+exclusion_key = f'demand-negative-keywords-{dataset_id}'
+manual_negatives = st.session_state.get(exclusion_key, set())
 
 auto_excluded = data['Інтент'].eq('На перевірку або виключення')
 manual_excluded = data['Keyword'].isin(manual_negatives)
@@ -940,7 +949,7 @@ with overview:
     show_table(summary.round(2))
     card_depth = max(2, depth)
     card_summary = summary if card_depth == depth else summarize(data, months, card_depth, weights, coverage)
-    show_group_card(data, card_summary, HIERARCHY[:card_depth], weights, coverage)
+    show_group_card(data, card_summary, HIERARCHY[:card_depth], weights, coverage, exclusion_key)
     selected_groups = st.multiselect('Переглянути ключові слова за темами', sorted(data['Група'].unique()))
     if selected_groups:
         show_table(data[data['Група'].isin(selected_groups)])

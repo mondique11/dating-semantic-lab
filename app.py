@@ -688,23 +688,58 @@ browser_file = st.components.v2.component(
     js=r'''
 export default function ({ data, setStateValue }) {
     const storageKey = "dating-semantic-lab:last-keyword-planner-file:v1";
+    const activityKey = storageKey + ":last-active";
+    const idleLimit = 12 * 60 * 60 * 1000;
+    const activityInterval = 60 * 1000;
+
+    function removeFile() {
+        localStorage.removeItem(storageKey);
+        localStorage.removeItem(activityKey);
+    }
+
+    function recordActivity(event) {
+        if (!event.isTrusted) return;
+        try {
+            const lastActive = Number(localStorage.getItem(activityKey));
+            const now = Date.now();
+            if (lastActive > 0 && now - lastActive >= activityInterval && now - lastActive < idleLimit) {
+                localStorage.setItem(activityKey, String(now));
+            }
+        } catch {
+            // The current session remains usable when browser storage is unavailable.
+        }
+    }
+
     try {
         if (data.clear) {
-            localStorage.removeItem(storageKey);
+            removeFile();
             setStateValue("restore", { file: null });
         } else if (data.file) {
-            const encoded = JSON.stringify(data.file);
-            if (localStorage.getItem(storageKey) !== encoded) {
-                localStorage.setItem(storageKey, encoded);
-            }
+            localStorage.setItem(storageKey, JSON.stringify(data.file));
+            localStorage.setItem(activityKey, String(Date.now()));
             setStateValue("restore", { file: data.file });
         } else if (!data.initialized) {
             const saved = localStorage.getItem(storageKey);
-            setStateValue("restore", { file: saved ? JSON.parse(saved) : null });
+            const lastActive = Number(localStorage.getItem(activityKey));
+            const now = Date.now();
+            const valid = saved && lastActive > 0 && lastActive <= now && now - lastActive < idleLimit;
+            if (valid) {
+                localStorage.setItem(activityKey, String(now));
+                setStateValue("restore", { file: JSON.parse(saved) });
+            } else {
+                removeFile();
+                setStateValue("restore", { file: null, expired: Boolean(saved) });
+            }
         }
     } catch {
         setStateValue("restore", { file: null, unavailable: true });
     }
+
+    const events = ["pointerdown", "keydown", "wheel"];
+    for (const event of events) window.addEventListener(event, recordActivity, { capture: true, passive: true });
+    return () => {
+        for (const event of events) window.removeEventListener(event, recordActivity, true);
+    };
 }
 ''',
 )
@@ -771,6 +806,8 @@ if stored and stored.get('unavailable'):
     st.caption('Збереження файлу в цьому браузері недоступне.')
 elif source is not None and content is not None and len(content) > CACHE_LIMIT:
     st.caption('Файли понад 2 МБ можна аналізувати, але вони не зберігаються після оновлення сторінки.')
+elif source is None and stored and stored.get('expired'):
+    st.caption('Термін зберігання файлу минув. Завантажте файл знову.')
 elif source is None and original is not None:
     st.caption(f'Відновлено з браузера: {filename}')
 

@@ -386,9 +386,6 @@ def import_keywords(content, filename):
     data, months = load(source)
     if data.empty:
         raise ValueError('Файл не містить ключових слів.')
-    data[[*HIERARCHY, 'Ціновий інтент']] = pd.DataFrame(
-        data.Keyword.map(segment).tolist(), index=data.index,
-    )
     return data.reset_index(drop=True), months
 
 
@@ -789,6 +786,9 @@ uploaded = None
 if content is not None:
     try:
         original, months = import_keywords(content, filename)
+        original[[*HIERARCHY, 'Ціновий інтент']] = pd.DataFrame(
+            original.Keyword.map(segment).tolist(), index=original.index,
+        )
         if source is not None and len(content) <= CACHE_LIMIT:
             candidate = {'name': filename, 'content': b64encode(content).decode('ascii')}
             if not stored or (not stored.get('unavailable') and stored.get('file') != candidate):

@@ -330,10 +330,7 @@ def segment(keyword):
         return intent, group, 'Загальні запити', price
 
     if group in {'Бренди: навігація', 'Бренди: альтернативи'} and re.search(r'\btinder\b', keyword, re.I):
-        subgroup = 'Альтернативи й порівняння' if group == 'Бренди: альтернативи' else (
-            'Точний бренд' if keyword.strip().casefold() == 'tinder' else 'Інші брендові запити'
-        )
-        return intent, 'Бренди: Tinder', subgroup, price
+        return intent, 'Бренди: Tinder', 'Загальні запити', price
 
     subgroups = [
         ('Альтернативи й порівняння', r'\b(alternatives?|similar|vs|like)\b'),

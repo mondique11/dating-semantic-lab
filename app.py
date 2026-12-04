@@ -943,8 +943,11 @@ if data.empty:
     st.stop()
 
 with overview:
-    depth = st.radio('Рівень деталізації', [1, 2, 3], index=1, horizontal=True,
-                     format_func=lambda value: HIERARCHY[value - 1])
+    grouping_labels = {1: 'Інтент', 2: 'Тема', 3: 'Група оголошень'}
+    depth = st.radio(
+        'Рівень групування', [1, 2, 3], index=1, horizontal=True,
+        format_func=grouping_labels.__getitem__,
+    )
     summary = summarize(data, months, depth, weights, coverage)
     show_table(summary.round(2))
     card_depth = max(2, depth)

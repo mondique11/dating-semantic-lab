@@ -317,12 +317,15 @@ def descriptions(group, keywords, rules='', *, excluded=(), count=4):
 
 def segment(keyword):
     group, price = classify(keyword)
-    if group in EXCLUDE or group == 'На перевірку':
+    if group in EXCLUDE or group in {'На перевірку', 'Бренди: навігація'}:
         intent = 'На перевірку або виключення'
     elif group.startswith('Бренди'):
         intent = 'Конкуренти'
     else:
         intent = 'Пошук знайомств'
+
+    if group == 'LGBTQ+':
+        return intent, group, 'Загальні запити', price
 
     subgroups = [
         ('Альтернативи й порівняння', r'\b(alternatives?|similar|vs|like)\b'),

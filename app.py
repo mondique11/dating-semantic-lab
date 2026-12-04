@@ -389,6 +389,27 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
     }
 
 
+def normalize_campaign_url(value):
+    value = value.strip()
+    if not value or any(char.isspace() or char == '\\' for char in value):
+        return None
+
+    has_protocol = '://' in value
+    url = value if has_protocol else 'https://' + value.removeprefix('//')
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        parsed.port  # Validate an explicitly supplied port.
+    except ValueError:
+        return None
+    if (parsed.scheme not in ('http', 'https') or not hostname or parsed.username is not None
+            or (not has_protocol and '.' not in hostname)):
+        return None
+    if not has_protocol and not parsed.path:
+        return parsed._replace(path='/').geturl()
+    return url
+
+
 def campaign_filename(final_url):
     host = urlsplit(final_url).hostname or 'campaign'
     labels = host.rstrip('.').split('.')
@@ -1225,7 +1246,7 @@ with ads:
             for name, table in ad_sheets.items()
         }
         common_url = st.text_input(
-            'Final URL для всіх груп', placeholder='https://example.com/', key=f'campaign-final-url-{dataset_id}',
+            'Final URL для всіх груп', placeholder='example.com', key=f'campaign-final-url-{dataset_id}',
         ).strip()
         path_1_column, path_2_column = st.columns(2)
         common_path_1 = path_1_column.text_input(
@@ -1250,20 +1271,15 @@ with ads:
         )
         destinations = {}
         for row in landing_pages.fillna('').to_dict('records'):
-            url = row['Final URL'].strip() or common_url
-            try:
-                parsed = urlsplit(url)
-                valid_url = parsed.scheme in ('http', 'https') and parsed.hostname and not any(c.isspace() for c in url)
-            except ValueError:
-                valid_url = False
-            if valid_url:
+            url = normalize_campaign_url(row['Final URL'].strip() or common_url)
+            if url:
                 destinations[row['Ad group']] = {
                     'Final URL': url,
                     'Path 1': row['Path 1'].strip() or common_path_1,
                     'Path 2': row['Path 2'].strip() or common_path_2,
                 }
         if len(destinations) < len(export_groups):
-            st.info('Щоб завантажити Excel або відкрити Google Sheets, вкажіть спільну Final URL або адресу для кожної групи. Адреса має починатися з https:// або http://.')
+            st.info('Щоб завантажити Excel або відкрити Google Sheets, вкажіть спільну Final URL або адресу для кожної групи. Можна ввести домен, наприклад example.com, або повну адресу.')
         else:
             launch_sheets = campaign_export_sheets(planned, export_assets['Заголовки'], export_assets['Описи'], destinations)
             first_url = next(iter(destinations.values()))['Final URL']

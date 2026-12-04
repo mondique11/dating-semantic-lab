@@ -917,8 +917,26 @@ negative_words.loc[manual_excluded & ~auto_excluded, 'Причина виклю�
 negative_words = negative_words.sort_values(['Причина виключення', 'Keyword'], ignore_index=True)
 data = data.loc[~excluded]
 
+def restore_manual_negatives(exclusion_key, selection_key):
+    st.session_state[exclusion_key].difference_update(st.session_state.pop(selection_key, ()))
+
+
 with negatives_tab:
     st.caption(f'Виключено з аналізу: {len(negative_words)} запитів.')
+    restorable = negative_words.loc[
+        negative_words['Причина виключення'].eq('Виключено вручну'), 'Keyword',
+    ].drop_duplicates()
+    if not restorable.empty:
+        selection_key = f'{exclusion_key}-restore'
+        selected_for_restore = st.multiselect(
+            'Ключові слова для повернення до аналізу',
+            sorted(restorable, key=str.casefold), key=selection_key,
+            placeholder='Оберіть виключені вручну ключові слова',
+        )
+        st.button(
+            'Повернути до аналізу', disabled=not selected_for_restore,
+            on_click=restore_manual_negatives, args=(exclusion_key, selection_key),
+        )
     if negative_words.empty:
         st.info('У цьому файлі немає запитів, виключених з аналізу.')
     else:

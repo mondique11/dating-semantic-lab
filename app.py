@@ -399,7 +399,7 @@ def normalize_campaign_url(value):
     try:
         parsed = urlsplit(url)
         hostname = parsed.hostname
-        parsed.port  # Validate an explicitly supplied port.
+        _ = parsed.port  # Validate an explicitly supplied port.
     except ValueError:
         return None
     if (parsed.scheme not in ('http', 'https') or not hostname or parsed.username is not None

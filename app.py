@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+import re
 from secrets import token_urlsafe
 from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
@@ -361,10 +362,42 @@ def campaign_export_readiness(planned, targets, ad_sheets, rsa_count, headline_c
     return pd.DataFrame(rows), ready
 
 
+def campaign_ad_group_names(groups):
+    themes = {
+        'Generic dating': 'GD', 'Mature dating': 'MD', 'Local dating': 'LD',
+        'International dating': 'ID', 'Casual dating': 'CD', 'Free dating': 'FD',
+        'Serious relationships': 'SR', 'Chat & flirt': 'Chat', 'LGBTQ+': 'LGBTQ',
+        'Нішеві знайомства': 'Niche', 'Бренди: Tinder': 'Tinder',
+    }
+    subgroups = {
+        'Сайти': 'Sites', 'Застосунки': 'Apps', 'Пошук людей': 'People',
+        'Загальні запити': 'General', 'Поруч зі мною': 'Nearby', 'За віком': 'Age',
+        'Альтернативи й порівняння': 'Alternatives',
+    }
+    names, used = {}, set()
+    for group in sorted(set(groups)):
+        theme, _, subgroup = group.partition(' / ')
+        theme_words = re.findall(r'[A-Za-z0-9]+', theme)
+        subgroup_words = re.findall(r'[A-Za-z0-9]+', subgroup)
+        prefix = themes.get(theme) or ''.join(word[0].upper() for word in theme_words) or 'Group'
+        suffix = subgroups.get(subgroup) or ''.join(word.title() for word in subgroup_words) or 'General'
+        base = f'{prefix}_{suffix}'
+        name = base
+        number = 2
+        while name.casefold() in used:
+            name = f'{base}_{number}'
+            number += 1
+        names[group] = name
+        used.add(name.casefold())
+    return names
+
+
 def campaign_export_sheets(planned, headlines_table, descriptions_table, destinations):
     headline_columns = [f'headline {number}' for number in range(1, 16)]
     description_columns = [f'Description {number}' for number in range(1, 5)]
     ad_columns = ['Campaign', 'Ad group', *headline_columns, *description_columns, 'Path 1', 'Path 2', 'Final URL']
+    export_names = campaign_ad_group_names(planned['Група оголошень'])
+    exported_groups = set()
     ads = []
     for (group, variant), headlines_rows in headlines_table.groupby(['Група оголошень', 'RSA'], sort=False):
         if group not in destinations:
@@ -376,13 +409,15 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
             continue
         campaign = planned.loc[planned['Група оголошень'].eq(group), 'Кампанія'].iloc[0]
         ads.append({
-            'Campaign': campaign, 'Ad group': group,
+            'Campaign': campaign, 'Ad group': export_names[group],
             **{f'headline {position}': text for position, text in zip(headlines_rows['Позиція'], headlines_rows['Headline'])},
             **{f'Description {position}': text for position, text in zip(descriptions_rows['Позиція'], descriptions_rows['Description'])},
             **destinations[group],
         })
-    keywords = planned[planned['Група оголошень'].isin({ad['Ad group'] for ad in ads})]
+        exported_groups.add(group)
+    keywords = planned[planned['Група оголошень'].isin(exported_groups)]
     structure = keywords.rename(columns={'Кампанія': 'Campaign', 'Група оголошень': 'Ad group', 'Keyword': 'keyword'})
+    structure['Ad group'] = structure['Ad group'].map(export_names)
     return {
         'Campaign structure': structure[['Campaign', 'Ad group', 'keyword', 'Criterion Type']],
         'Ads_for_adgroups': pd.DataFrame(ads, columns=ad_columns).dropna(axis=1, how='all'),

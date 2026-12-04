@@ -330,6 +330,37 @@ def reserve_ai_requests(count):
     return ai_quota(reserve=count)
 
 
+def campaign_export_readiness(planned, targets, ad_sheets, rsa_count, headline_count, description_count):
+    group_column = 'Група оголошень'
+    key_counts = planned.groupby(group_column).size()
+    headline_totals = ad_sheets['Заголовки'].groupby([group_column, 'RSA']).size()
+    description_totals = ad_sheets['Описи'].groupby([group_column, 'RSA']).size()
+    ready = set()
+    rows = []
+    for name, _, _ in targets:
+        missing = []
+        for variant in range(1, rsa_count + 1):
+            pair = (name, variant)
+            headlines_found = headline_totals.get(pair, 0)
+            descriptions_found = description_totals.get(pair, 0)
+            if headlines_found == headline_count and descriptions_found == description_count:
+                ready.add(pair)
+            else:
+                missing.append(
+                    f'RSA #{variant}: заголовки {headlines_found}/{headline_count}, '
+                    f'описи {descriptions_found}/{description_count}'
+                )
+        complete = rsa_count - len(missing)
+        rows.append({
+            group_column: name,
+            'Ключі': int(key_counts.get(name, 0)),
+            'Готові RSA': f'{complete}/{rsa_count}',
+            'До експорту': 'Так' if complete else 'Ні',
+            'Чого бракує': '; '.join(missing) or '—',
+        })
+    return pd.DataFrame(rows), ready
+
+
 def campaign_export_sheets(planned, headlines_table, descriptions_table, destinations):
     headline_columns = [f'headline {number}' for number in range(1, 16)]
     description_columns = [f'Description {number}' for number in range(1, 5)]
@@ -1169,11 +1200,30 @@ with ads:
     st.subheader('Експорт структури й оголошень')
     if source_type != 'Групи з плану кампанії':
         st.info('Додайте групу у вкладці «План кампанії», потім оберіть «Групи з плану кампанії» і згенеруйте RSA.')
-    elif any(sheet.empty for sheet in ad_sheets.values()):
-        st.info('Згенеруйте заголовки й описи для вибраних груп, щоб підготувати файл для експорту.')
-    else:
-        export_groups = ad_sheets['Заголовки']['Група оголошень'].drop_duplicates().tolist()
-        st.caption('Файл містить ключі та RSA лише для груп зі згенерованими заголовками й описами.')
+    elif not targets:
+        st.info('Оберіть групи оголошень для експорту.')
+    export_groups = []
+    if source_type == 'Групи з плану кампанії' and targets:
+        readiness, ready_pairs = campaign_export_readiness(
+            planned, targets, ad_sheets, rsa_count, headline_count, description_count,
+        )
+        show_table(readiness)
+        ready_names = {name for name, _ in ready_pairs}
+        export_groups = [name for name, _, _ in targets if name in ready_names]
+        if not export_groups:
+            st.info('Для експорту потрібен хоча б один RSA з усіма заданими заголовками й описами.')
+        elif len(ready_pairs) < len(targets) * rsa_count:
+            st.warning(
+                f'До експорту готові {len(export_groups)} з {len(targets)} груп, '
+                f'RSA: {len(ready_pairs)} з {len(targets) * rsa_count}. '
+                'Неповні RSA пропущено.'
+            )
+
+    if export_groups:
+        export_assets = {
+            name: table.loc[pd.MultiIndex.from_frame(table[['Група оголошень', 'RSA']]).isin(ready_pairs)]
+            for name, table in ad_sheets.items()
+        }
         common_url = st.text_input(
             'Final URL для всіх груп', placeholder='https://example.com/', key=f'campaign-final-url-{dataset_id}',
         ).strip()
@@ -1215,7 +1265,7 @@ with ads:
         if len(destinations) < len(export_groups):
             st.info('Щоб завантажити Excel або відкрити Google Sheets, вкажіть спільну Final URL або адресу для кожної групи. Адреса має починатися з https:// або http://.')
         else:
-            launch_sheets = campaign_export_sheets(planned, ad_sheets['Заголовки'], ad_sheets['Описи'], destinations)
+            launch_sheets = campaign_export_sheets(planned, export_assets['Заголовки'], export_assets['Описи'], destinations)
             first_url = next(iter(destinations.values()))['Final URL']
             filename = campaign_filename(first_url)
             content = workbook(launch_sheets)

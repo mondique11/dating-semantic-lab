@@ -1319,12 +1319,13 @@ with ads:
             excel_export.download_button(
                 f'Завантажити {filename}', content, filename,
                 mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                type='primary',
             )
             client_id, client_secret = google_export_config()
             with google_export:
                 if not (client_id and client_secret):
                     st.caption('Експорт у Google Sheets стане доступним після підключення облікових даних Google OAuth.')
-                if st.button('Експорт у Google Sheets', disabled=not (client_id and client_secret)) and client_id and client_secret:
+                if st.button('Експорт у Google Sheets', type='primary', disabled=not (client_id and client_secret)) and client_id and client_secret:
                     try:
                         link = google_export_authorization(filename, content, client_id)
                         st.link_button('Продовжити з Google', link, type='primary')

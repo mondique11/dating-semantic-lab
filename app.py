@@ -891,12 +891,21 @@ with editing:
         values = assignments[label].astype('string').str.strip()
         data[label] = values.mask(values.eq('')).fillna(original[label])
 
-excluded = data['Інтент'].eq('На перевірку або виключення')
-negative_words = (
-    data.loc[excluded, ['Keyword', 'Група']]
-    .rename(columns={'Група': 'Причина виключення'})
-    .sort_values(['Причина виключення', 'Keyword'], ignore_index=True)
-)
+with negatives_tab:
+    manual_negatives = st.multiselect(
+        'Додати ключові слова до нерелевантних',
+        options=sorted(original['Keyword'].drop_duplicates(), key=str.casefold),
+        key=f'manual-negatives-{dataset_id}',
+        placeholder='Знайдіть ключове слово у файлі',
+        help='Вибрані слова вилучаються з аналізу й плану кампанії. Приберіть слово зі списку, щоб скасувати ручне виключення.',
+    )
+
+auto_excluded = data['Інтент'].eq('На перевірку або виключення')
+manual_excluded = data['Keyword'].isin(manual_negatives)
+excluded = auto_excluded | manual_excluded
+negative_words = data.loc[excluded, ['Keyword', 'Група']].rename(columns={'Група': 'Причина виключення'})
+negative_words.loc[manual_excluded & ~auto_excluded, 'Причина виключення'] = 'Виключено вручну'
+negative_words = negative_words.sort_values(['Причина виключення', 'Keyword'], ignore_index=True)
 data = data.loc[~excluded]
 
 with negatives_tab:

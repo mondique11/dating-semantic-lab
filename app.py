@@ -186,16 +186,21 @@ def show_group_card(data, summary, levels, weights, coverage, exclusion_key):
     st.write(hypothesis)
 
 
+CAMPAIGN_INTENTS = ('Пошук знайомств', 'Конкуренти')
+
+
 def campaign_plan(data, groups, dataset_id):
-    candidates = groups[groups['Інтент'].eq('Пошук знайомств')].reset_index(drop=True)
+    candidates = groups[groups['Інтент'].isin(CAMPAIGN_INTENTS)].reset_index(drop=True)
     if candidates.empty:
-        st.info('У файлі немає запитів з інтентом «Пошук знайомств».')
+        st.info('У файлі немає груп з інтентами «Пошук знайомств» або «Конкуренти».')
         return {}
 
     st.caption('Оберіть готові групи оголошень. Ключові слова додаються автоматично з відповідних підгруп аналізу.')
     campaign = st.text_input('Назва пошукової кампанії', 'Search | Dating', key=f'campaign-{dataset_id}').strip()
     paths = list(candidates[['Група', 'Підгрупа']].itertuples(index=False, name=None))
-    early_tests = candidates[candidates['Score'].notna() & candidates['Free %'].lt(50)]
+    early_tests = candidates[
+        candidates['Інтент'].eq('Пошук знайомств') & candidates['Score'].notna() & candidates['Free %'].lt(50)
+    ]
     defaults = [paths[i] for i in early_tests.index[:3]]
     selected = st.multiselect(
         'Групи оголошень', paths, default=defaults,
@@ -205,7 +210,7 @@ def campaign_plan(data, groups, dataset_id):
         st.info('Вкажіть назву кампанії та виберіть групи оголошень.')
         return {}
 
-    by_path = data[data['Інтент'].eq('Пошук знайомств')].groupby(['Група', 'Підгрупа'], sort=False)
+    by_path = data[data['Інтент'].isin(CAMPAIGN_INTENTS)].groupby(['Група', 'Підгрупа'], sort=False)
     keyword_sets = []
     planned_groups = []
     match_options = ['Exact', 'Phrase', 'Broad']
@@ -367,7 +372,7 @@ def campaign_ad_group_names(groups):
         'Generic dating': 'GD', 'Mature dating': 'MD', 'Local dating': 'LD',
         'International dating': 'ID', 'Casual dating': 'CD', 'Free dating': 'FD',
         'Serious relationships': 'SR', 'Chat & flirt': 'Chat', 'LGBTQ+': 'LGBTQ',
-        'Нішеві знайомства': 'Niche', 'Бренди: Tinder': 'Tinder',
+        'Нішеві знайомства': 'Niche', 'CBrand Tinder': 'CBrand', 'Бренди: навігація': 'Brand', 'Бренди: альтернативи': 'BrandAlt',
     }
     subgroups = {
         'Сайти': 'Sites', 'Застосунки': 'Apps', 'Пошук людей': 'People',
@@ -1089,7 +1094,10 @@ with ads:
         selected_groups = st.multiselect('Групи оголошень для генерації', names, default=names[:1])
         for name in selected_groups:
             words = planned.loc[planned['Група оголошень'].eq(name), 'Keyword']
-            selected_data = data[data['Keyword'].isin(words)].sort_values(V, ascending=False)
+            group_names = data['Група'] + ' / ' + data['Підгрупа']
+            selected_data = data.loc[
+                data['Інтент'].isin(CAMPAIGN_INTENTS) & group_names.eq(name) & data['Keyword'].isin(words)
+            ].sort_values(V, ascending=False)
             cluster = tuple(selected_data[HIERARCHY].iloc[0])
             targets.append((name, cluster, tuple(selected_data['Keyword'])))
     else:
@@ -1160,8 +1168,10 @@ with ads:
                 used_headlines, used_descriptions = [], []
                 for variant in range(1, rsa_count + 1):
                     try:
-                        if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
+                        competitor = cluster[0] == 'Конкуренти'
+                        if cluster[1] in EXCLUDE or (cluster[0] != 'Пошук знайомств' and not (competitor and name)):
                             raise ValueError('Група потребує ручної перевірки перед генерацією.')
+                        copy_theme = 'Generic dating' if competitor else cluster[1]
                         if is_ai:
                             rows, description_rows = generate_ai_rsa(
                                 client, model, keywords, rules, headline_count, description_count,
@@ -1169,11 +1179,11 @@ with ads:
                             )
                         else:
                             rows = headlines(
-                                cluster[1], keywords, rules, prioritize_keywords=True, rsa=True,
+                                copy_theme, keywords, rules, prioritize_keywords=True, rsa=True,
                                 excluded=used_headlines, rsa_count=headline_count,
                             )
                             description_rows = descriptions(
-                                cluster[1], keywords, rules, excluded=used_descriptions, count=description_count,
+                                copy_theme, keywords, rules, excluded=used_descriptions, count=description_count,
                             )
                         used_headlines.extend(row[1] for row in rows)
                         used_descriptions.extend(row[1] for row in description_rows)

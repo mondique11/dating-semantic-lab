@@ -450,7 +450,7 @@ def ai_headlines(client, model, keyword_examples, instructions, count, *, descri
 
 
 def ai_rsa(client, model, keywords, instructions, headline_count, description_count,
-           existing_headlines, existing_descriptions, *, tinder_group=False):
+           existing_headlines, existing_descriptions):
     import json
 
     response = client.responses.create(
@@ -466,8 +466,6 @@ def ai_rsa(client, model, keywords, instructions, headline_count, description_co
             'Avoid flirt, sexual themes, hook-ups, affairs and compensated dating language. '
             'Keep headlines within 30 characters and descriptions within 90 characters. '
             'Never use competitor names or misspellings intended to evoke a competitor. '
-            + ('For this Tinder keyword group, do not use Tender or present another name as the advertiser. ' if tinder_group else '')
-            +
             'Naturally cover different keywords in headline slots 1–4 and description slots 1–2. '
             'Use headlines 5–7 for different motivations, 8–10 for real website use cases, '
             '11–13 for distinct calls to action, 14 for a verified benefit, and 15 for the '
@@ -509,8 +507,6 @@ def ai_rsa(client, model, keywords, instructions, headline_count, description_co
                 continue
             text = item.strip()
             normalized = text.casefold()
-            if tinder_group and re.search(r'\btender\b', text, re.IGNORECASE):
-                continue
             if 0 < len(text) <= limit and len(text.splitlines()) == 1 and allowed_ad_copy(text) and normalized not in blocked:
                 assets.append(text)
                 blocked.add(normalized)

@@ -186,26 +186,38 @@ def show_group_card(data, summary, levels, weights, coverage, exclusion_key):
     st.write(hypothesis)
 
 
+TINDER_GROUP = 'Бренди: Tinder'
+
+
+def tinder_campaign_rows(frame):
+    return frame['Інтент'].eq('Конкуренти') & frame['Група'].eq(TINDER_GROUP)
+
+
 def campaign_plan(data, groups, dataset_id):
-    candidates = groups[groups['Інтент'].eq('Пошук знайомств')].reset_index(drop=True)
+    dating = groups[groups['Інтент'].eq('Пошук знайомств') & groups['Група'].ne(TINDER_GROUP)].reset_index(drop=True)
+    tinder = groups[tinder_campaign_rows(groups)]
+    candidates = pd.concat([dating, tinder], ignore_index=True)
     if candidates.empty:
-        st.info('У файлі немає запитів з інтентом «Пошук знайомств».')
+        st.info('У файлі немає груп для плану кампанії.')
         return {}
 
     st.caption('Оберіть готові групи оголошень. Ключові слова додаються автоматично з відповідних підгруп аналізу.')
     campaign = st.text_input('Назва пошукової кампанії', 'Search | Dating', key=f'campaign-{dataset_id}').strip()
-    paths = list(candidates[['Група', 'Підгрупа']].itertuples(index=False, name=None))
-    early_tests = candidates[candidates['Score'].notna() & candidates['Free %'].lt(50)]
+    paths = list(dating[['Група', 'Підгрупа']].itertuples(index=False, name=None))
+    early_tests = dating[dating['Score'].notna() & dating['Free %'].lt(50)]
     defaults = [paths[i] for i in early_tests.index[:3]]
     selected = st.multiselect(
         'Групи оголошень', paths, default=defaults,
         format_func=' / '.join, key=f'campaign-groups-{dataset_id}',
     )
+    if not tinder.empty and st.checkbox('Додати окрему тестову кампанію Tinder', key=f'campaign-tinder-{dataset_id}'):
+        selected = [*selected, *tinder[['Група', 'Підгрупа']].itertuples(index=False, name=None)]
     if not campaign or not selected:
         st.info('Вкажіть назву кампанії та виберіть групи оголошень.')
         return {}
 
-    by_path = data[data['Інтент'].eq('Пошук знайомств')].groupby(['Група', 'Підгрупа'], sort=False)
+    dating_rows = data['Інтент'].eq('Пошук знайомств') & data['Група'].ne(TINDER_GROUP)
+    by_path = data.loc[dating_rows | tinder_campaign_rows(data)].groupby(['Група', 'Підгрупа'], sort=False)
     keyword_sets = []
     planned_groups = []
     match_options = ['Exact', 'Phrase', 'Broad']
@@ -217,7 +229,10 @@ def campaign_plan(data, groups, dataset_id):
     def criterion_types(path, keywords):
         if path in group_types:
             return keywords.map(overrides.get(path, {})).fillna(group_types[path])
-        return keywords.map(overrides.get(path, {})).fillna(keywords.map(legacy_types)).fillna('Exact')
+        assigned = keywords.map(overrides.get(path, {}))
+        if path[0] != TINDER_GROUP:
+            assigned = assigned.fillna(keywords.map(legacy_types))
+        return assigned.fillna('Exact')
 
     with st.expander('Типи відповідності ключів'):
         path = st.selectbox(
@@ -260,14 +275,17 @@ def campaign_plan(data, groups, dataset_id):
         volume = included[V].sum()
         free = included.loc[included['Ціновий інтент'].eq('Free'), V].sum()
         rationale = f'Спільна тема «{group}», уточнення «{subgroup}».'
-        if volume > 0 and free / volume >= .5:
+        campaign_name = f'{campaign} | Tinder' if group == TINDER_GROUP else campaign
+        if group == TINDER_GROUP:
+            rationale = 'Окремий тест брендового попиту з власним бюджетом у Google Ads.'
+        elif volume > 0 and free / volume >= .5:
             rationale += ' Переважає Free-інтент. Виділіть його в окремий тест.'
         elif len(included) == 1:
             rationale += ' У плані один ключ. Перевірте, чи достатньо попиту для окремої групи.'
         else:
             rationale += ' Перевірте, чи можна відповісти на ці запити одним оголошенням.'
         planned_groups.append({
-            'Кампанія': campaign,
+            'Кампанія': campaign_name,
             'Група оголошень': name,
             'Ключі': len(included),
             'Попит': volume,
@@ -275,7 +293,7 @@ def campaign_plan(data, groups, dataset_id):
             'Гіпотеза': rationale,
         })
         keyword_sets.append(included[['Keyword', V]].assign(
-            Кампанія=campaign, **{
+            Кампанія=campaign_name, **{
                 'Група оголошень': name,
                 'Criterion Type': criterion_types((group, subgroup), included['Keyword']),
             },
@@ -1089,9 +1107,9 @@ with ads:
         selected_groups = st.multiselect('Групи оголошень для генерації', names, default=names[:1])
         for name in selected_groups:
             words = planned.loc[planned['Група оголошень'].eq(name), 'Keyword']
-            selected_data = data[data['Keyword'].isin(words)].sort_values(V, ascending=False)
-            cluster = tuple(selected_data[HIERARCHY].iloc[0])
-            targets.append((name, cluster, tuple(selected_data['Keyword'])))
+            group, _, subgroup = name.partition(' / ')
+            intent = 'Конкуренти' if group == TINDER_GROUP else 'Пошук знайомств'
+            targets.append((name, (intent, group, subgroup), tuple(words)))
     else:
         options = list(data[HIERARCHY].drop_duplicates().itertuples(index=False, name=None))
         cluster = st.selectbox('Семантична підгрупа', options, format_func=' / '.join)
@@ -1160,8 +1178,15 @@ with ads:
                 used_headlines, used_descriptions = [], []
                 for variant in range(1, rsa_count + 1):
                     try:
-                        if cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE or cluster[1].startswith('Бренди'):
+                        tinder_test = bool(name) and cluster[:2] == ('Конкуренти', TINDER_GROUP)
+                        if not tinder_test and (
+                            cluster[0] != 'Пошук знайомств' or cluster[1] in EXCLUDE
+                            or cluster[1].startswith('Бренди')
+                        ):
+                            if cluster[:2] == ('Конкуренти', TINDER_GROUP):
+                                raise ValueError('Додайте окрему кампанію Tinder у плані й виберіть групу з плану.')
                             raise ValueError('Група потребує ручної перевірки перед генерацією.')
+                        copy_theme = 'Generic dating' if tinder_test else cluster[1]
                         if is_ai:
                             rows, description_rows = generate_ai_rsa(
                                 client, model, keywords, rules, headline_count, description_count,
@@ -1169,11 +1194,11 @@ with ads:
                             )
                         else:
                             rows = headlines(
-                                cluster[1], keywords, rules, prioritize_keywords=True, rsa=True,
+                                copy_theme, keywords, rules, prioritize_keywords=True, rsa=True,
                                 excluded=used_headlines, rsa_count=headline_count,
                             )
                             description_rows = descriptions(
-                                cluster[1], keywords, rules, excluded=used_descriptions, count=description_count,
+                                copy_theme, keywords, rules, excluded=used_descriptions, count=description_count,
                             )
                         used_headlines.extend(row[1] for row in rows)
                         used_descriptions.extend(row[1] for row in description_rows)

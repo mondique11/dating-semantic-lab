@@ -1045,7 +1045,8 @@ if data.empty:
 with overview:
     grouping_labels = {1: 'Інтент', 2: 'Тема', 3: 'Група оголошень'}
     depth = st.radio(
-        'Рівень групування', [1, 2, 3], index=1, horizontal=True,
+        'Рівень групування', [1, 2, 3], index=0, horizontal=True,
+        key=f'overview-grouping-{dataset_id}',
         format_func=grouping_labels.__getitem__,
     )
     summary = summarize(data, months, depth, weights, coverage)

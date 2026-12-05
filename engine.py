@@ -179,7 +179,7 @@ def headlines(group,keywords,rules='', *, prioritize_keywords=False, rsa=False, 
   opts[k]=v.strip()
  count=rsa_count if rsa else int(opts.get('count',5)); limit=min(30,int(opts.get('max',30))); avoid=[v.strip().lower() for v in opts.get('avoid','').split(',') if v.strip()]; include=opts.get('include','');
  if not 1<=count<=15 or limit<1: raise ValueError('count: 1–15; max: 1–30')
- if group in EXCLUDE or group.startswith('Бренди') or group in {'На перевірку', 'Інформаційні'}: raise ValueError('Група потребує ручної перевірки перед генерацією')
+ if group in EXCLUDE or group.startswith('Бренди') or group in {'На перевірку', 'Інформаційні', 'CBrand Tinder'}: raise ValueError('Група потребує ручної перевірки перед генерацією')
  topics={'Mature dating':'Mature Dating','Local dating':'Local Singles','International dating':'International Dating','Serious relationships':'Meaningful Connections','Chat & flirt':'Singles Chat','Casual dating':'Casual Dating','LGBTQ+':'LGBTQ+ Dating','Нішеві знайомства':'Like-Minded Singles','Free dating':'Online Dating','Generic dating':'Online Dating'}; topic=topics.get(group,'Online Dating'); candidates=[f'{v} {topic}' for v in ['Explore','Discover','Try','Start','Find','Meet','Experience']]+[topic+' Online',topic+' Today',topic+' Awaits','Meet New People','Make New Connections','Start a Conversation','Connect With Singles','Discover New Connections','Explore Dating Online'];
  if group == 'Generic dating' and keywords:
   formats = [('Dating Sites', r'\b(sites?|websites?)\b'),
@@ -330,7 +330,7 @@ def segment(keyword):
         return intent, group, 'Загальні запити', price
 
     if group in {'Бренди: навігація', 'Бренди: альтернативи'} and re.search(r'\btinder\b', keyword, re.I):
-        return intent, 'Бренди: Tinder', 'Загальні запити', price
+        return intent, 'CBrand Tinder', 'Tinder', price
 
     subgroups = [
         ('Альтернативи й порівняння', r'\b(alternatives?|similar|vs|like)\b'),

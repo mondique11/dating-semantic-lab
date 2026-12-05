@@ -464,12 +464,12 @@ def campaign_filename(final_url):
 
 
 def generate_ai_rsa(client, model, keywords, rules, headline_count, description_count,
-                    used_headlines, used_descriptions):
+                    used_headlines, used_descriptions, *, tinder_group=False):
     if not reserve_ai_requests(1):
         raise ValueError(AI_LIMIT_MESSAGE)
     headline_assets, description_assets = ai_rsa(
         client, model, keywords, rules, headline_count + 3, description_count + 2,
-        used_headlines, used_descriptions,
+        used_headlines, used_descriptions, tinder_group=tinder_group,
     )
 
     def rank_assets():
@@ -485,21 +485,24 @@ def generate_ai_rsa(client, model, keywords, rules, headline_count, description_
         )
 
     headlines_rows, descriptions_rows = rank_assets()
-    missing_headlines = headline_count - len(headlines_rows)
-    missing_descriptions = description_count - len(descriptions_rows)
-    if (missing_headlines or missing_descriptions) and reserve_ai_requests(1):
+    for _ in range(2):
+        missing_headlines = headline_count - len(headlines_rows)
+        missing_descriptions = description_count - len(descriptions_rows)
+        if not (missing_headlines or missing_descriptions) or not reserve_ai_requests(1):
+            break
         try:
             extra_headlines, extra_descriptions = ai_rsa(
                 client, model, keywords, rules,
-                missing_headlines + 2 if missing_headlines else 0,
-                missing_descriptions + 1 if missing_descriptions else 0,
+                missing_headlines + 4 if missing_headlines else 0,
+                missing_descriptions + 2 if missing_descriptions else 0,
                 [*used_headlines, *headline_assets], [*used_descriptions, *description_assets],
+                tinder_group=tinder_group,
             )
         except Exception:
-            return headlines_rows, descriptions_rows
+            break
         headline_assets.extend(extra_headlines)
         description_assets.extend(extra_descriptions)
-        return rank_assets()
+        headlines_rows, descriptions_rows = rank_assets()
     return headlines_rows, descriptions_rows
 
 
@@ -1176,6 +1179,7 @@ with ads:
                             rows, description_rows = generate_ai_rsa(
                                 client, model, keywords, rules, headline_count, description_count,
                                 used_headlines, used_descriptions,
+                                tinder_group=competitor and cluster[1] == 'CBrand Tinder',
                             )
                         else:
                             rows = headlines(

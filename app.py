@@ -1,5 +1,3 @@
-from collections import deque
-from math import ceil
 from threading import Lock
 from time import monotonic
 from base64 import b64decode, b64encode
@@ -299,45 +297,6 @@ def campaign_plan(data, groups, dataset_id):
     return {'План кампанії': overview, 'Ключі кампанії': keywords}
 
 
-@st.cache_resource
-def shared_ai_budget():
-    return deque(), Lock()
-
-
-AI_HOURLY_LIMIT = 100
-AI_DAILY_LIMIT = 100
-AI_REQUEST_DAILY_LIMIT = 300
-AI_LIMIT_MESSAGE = 'Спільний ліміт запитів сайту вичерпано.'
-
-
-@st.cache_resource
-def shared_generation_budget():
-    return deque(), Lock()
-
-
-def ai_quota(reserve=0, *, generations=False):
-    usage, lock = shared_generation_budget() if generations else shared_ai_budget()
-    daily_limit = AI_DAILY_LIMIT if generations else AI_REQUEST_DAILY_LIMIT
-    with lock:
-        now = monotonic()
-        while usage and now - usage[0] >= 86400:
-            usage.popleft()
-        recent = [timestamp for timestamp in usage if now - timestamp < 3600]
-        remaining = max(0, min(AI_HOURLY_LIMIT - len(recent), daily_limit - len(usage)))
-        if reserve:
-            if reserve > remaining:
-                return False
-            usage.extend([now] * reserve)
-            return True
-        hour_wait = recent[-AI_HOURLY_LIMIT] + 3600 - now if len(recent) >= AI_HOURLY_LIMIT else 0
-        day_wait = usage[-daily_limit] + 86400 - now if len(usage) >= daily_limit else 0
-        return remaining, max(hour_wait, day_wait)
-
-
-def reserve_ai_requests(count):
-    return ai_quota(reserve=count)
-
-
 def campaign_export_readiness(planned, targets, ad_sheets, rsa_count, headline_count, description_count):
     group_column = 'Група оголошень'
     key_counts = planned.groupby(group_column).size()
@@ -467,8 +426,6 @@ def campaign_filename(final_url):
 
 def generate_ai_rsa(client, model, keywords, rules, headline_count, description_count,
                     used_headlines, used_descriptions):
-    if not reserve_ai_requests(1):
-        raise ValueError(AI_LIMIT_MESSAGE)
     headline_assets, description_assets = ai_rsa(
         client, model, keywords, rules, headline_count + 3, description_count + 2,
         used_headlines, used_descriptions,
@@ -490,7 +447,7 @@ def generate_ai_rsa(client, model, keywords, rules, headline_count, description_
     for _ in range(2):
         missing_headlines = headline_count - len(headlines_rows)
         missing_descriptions = description_count - len(descriptions_rows)
-        if not (missing_headlines or missing_descriptions) or not reserve_ai_requests(1):
+        if not (missing_headlines or missing_descriptions):
             break
         try:
             extra_headlines, extra_descriptions = ai_rsa(
@@ -1141,10 +1098,9 @@ with ads:
     base_url = os.getenv('HEADLINES_API_BASE_URL')
     for credential_key in ('session-openai-api-key', 'openai-session-credential', 'openai-credential-entry'):
         st.session_state.pop(credential_key, None)
-    quota_placeholder = st.empty() if is_ai and api_key else None
     if is_ai:
         if api_key:
-            st.caption('Одна генерація обробляє всі вибрані групи. Для API діє окремий технічний ліміт.')
+            st.caption('Одна генерація обробляє всі вибрані групи.')
         else:
             st.info('AI-генерація стане доступною після налаштування ключа на сервері.')
     if not targets:
@@ -1156,8 +1112,6 @@ with ads:
     description_count = description_column.number_input('Описів на RSA', min_value=2, max_value=4, value=4)
     output_context = (dataset_id, tuple(targets), mode, rules, rsa_count, headline_count, description_count)
     generate = st.button('Згенерувати', disabled=not targets or (is_ai and not api_key))
-    if generate and is_ai:
-        generate = ai_quota(reserve=1, generations=True)
     if generate:
         loader = st.empty()
         show_rsa_loader(loader)
@@ -1214,27 +1168,12 @@ with ads:
         finally:
             loader.empty()
 
-    if quota_placeholder is not None:
-        available, wait_seconds = ai_quota(generations=True)
-        provider_available, provider_wait = ai_quota()
-        with quota_placeholder.container():
-            st.caption(f'Доступно генерацій: {available}. Одне натискання — одна генерація.')
-            if not available or not provider_available:
-                minutes = max(1, ceil(max(wait_seconds, provider_wait) / 60))
-                reason = 'Ліміт генерацій вичерпано.' if not available else 'Технічний ліміт OpenAI-запитів сайту вичерпано.'
-                st.warning(f'{reason} Спробуйте приблизно через {minutes} хв.')
-                st.button('Оновити залишок запитів')
-
     result_tables = {'Headline': [], 'Description': []}
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
         for name, cluster, variants in saved[1]:
-            if all(error == AI_LIMIT_MESSAGE for _, _, _, error in variants):
-                continue
             st.subheader(name or ' / '.join(cluster))
             for column, (variant, rows, description_rows, error) in zip(st.columns(rsa_count), variants):
-                if error == AI_LIMIT_MESSAGE:
-                    continue
                 with column:
                     st.markdown(f'### RSA #{variant}')
                     if error:

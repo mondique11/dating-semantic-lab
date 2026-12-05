@@ -464,12 +464,12 @@ def campaign_filename(final_url):
 
 
 def generate_ai_rsa(client, model, keywords, rules, headline_count, description_count,
-                    used_headlines, used_descriptions, *, tinder_group=False):
+                    used_headlines, used_descriptions):
     if not reserve_ai_requests(1):
         raise ValueError(AI_LIMIT_MESSAGE)
     headline_assets, description_assets = ai_rsa(
         client, model, keywords, rules, headline_count + 3, description_count + 2,
-        used_headlines, used_descriptions, tinder_group=tinder_group,
+        used_headlines, used_descriptions,
     )
 
     def rank_assets():
@@ -496,7 +496,6 @@ def generate_ai_rsa(client, model, keywords, rules, headline_count, description_
                 missing_headlines + 4 if missing_headlines else 0,
                 missing_descriptions + 2 if missing_descriptions else 0,
                 [*used_headlines, *headline_assets], [*used_descriptions, *description_assets],
-                tinder_group=tinder_group,
             )
         except Exception:
             break
@@ -1179,7 +1178,6 @@ with ads:
                             rows, description_rows = generate_ai_rsa(
                                 client, model, keywords, rules, headline_count, description_count,
                                 used_headlines, used_descriptions,
-                                tinder_group=competitor and cluster[1] == 'CBrand Tinder',
                             )
                         else:
                             rows = headlines(

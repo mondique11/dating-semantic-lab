@@ -294,9 +294,11 @@ def campaign_plan(data, groups, dataset_id):
                 'Criterion Type': criterion_types((group, subgroup), included['Keyword']),
             },
         )
+        keyword_rows['Назва SKAG'] = ''
         if (group, subgroup) in grouped_as_skag:
             keyword_rows = keyword_rows.loc[~keyword_rows['Keyword'].str.strip().str.casefold().duplicated()].copy()
             keyword_rows['Група оголошень'] = name + ' / ' + keyword_rows['Keyword']
+            keyword_rows['Назва SKAG'] = keyword_rows['Keyword'] + ' (' + keyword_rows['Criterion Type'].str.lower() + ')'
             rationale = 'SKAG: окреме оголошення для одного ключового слова.'
         keyword_sets.append(keyword_rows)
         for ad_group, group_rows in keyword_rows.groupby('Група оголошень', sort=False):
@@ -315,11 +317,14 @@ def campaign_plan(data, groups, dataset_id):
         return {}
 
     overview = pd.DataFrame(planned_groups)
-    keywords = pd.concat(keyword_sets, ignore_index=True)[['Кампанія', 'Група оголошень', 'Keyword', 'Criterion Type', V]]
+    keywords = pd.concat(keyword_sets, ignore_index=True)[['Кампанія', 'Група оголошень', 'Keyword', 'Criterion Type', V, 'Назва SKAG']]
+    labels = skag_labels(keywords)
     st.markdown('**Структура кампанії**')
-    show_table(overview.round(2))
+    show_table(overview.assign(**{'Група оголошень': overview['Група оголошень'].replace(labels)}).round(2))
     st.markdown('**Ключові слова для запуску**')
-    show_table(keywords)
+    show_table(keywords.drop(columns='Назва SKAG').assign(**{
+        'Група оголошень': keywords['Група оголошень'].replace(labels),
+    }))
     return {'План кампанії': overview, 'Ключі кампанії': keywords, 'Сегменти': clusters}
 
 
@@ -354,6 +359,13 @@ def campaign_export_readiness(planned, targets, ad_sheets, rsa_count, headline_c
     return pd.DataFrame(rows), ready
 
 
+def skag_labels(planned):
+    if 'Назва SKAG' not in planned:
+        return {}
+    rows = planned.loc[planned['Назва SKAG'].ne(''), ['Група оголошень', 'Назва SKAG']]
+    return dict(rows.itertuples(index=False, name=None))
+
+
 def campaign_ad_group_names(groups):
     themes = {
         'Generic dating': 'GD', 'Mature dating': 'MD', 'Local dating': 'LD',
@@ -368,16 +380,12 @@ def campaign_ad_group_names(groups):
     }
     names, used = {}, set()
     for group in sorted(set(groups)):
-        theme, _, detail = group.partition(' / ')
-        subgroup, _, keyword = detail.partition(' / ')
+        theme, _, subgroup = group.partition(' / ')
         theme_words = re.findall(r'[A-Za-z0-9]+', theme)
         subgroup_words = re.findall(r'[A-Za-z0-9]+', subgroup)
         prefix = themes.get(theme) or ''.join(word[0].upper() for word in theme_words) or 'Group'
         suffix = subgroups.get(subgroup) or ''.join(word.title() for word in subgroup_words) or 'General'
         base = f'{prefix}_{suffix}'
-        if keyword:
-            keyword_suffix = '_'.join(re.findall(r'[A-Za-z0-9]+', keyword)) or 'Keyword'
-            base = f'{base}_{keyword_suffix}'
         name = base
         number = 2
         while name.casefold() in used:
@@ -393,6 +401,7 @@ def campaign_export_sheets(planned, headlines_table, descriptions_table, destina
     description_columns = [f'Description {number}' for number in range(1, 5)]
     ad_columns = ['Campaign', 'Ad group', *headline_columns, *description_columns, 'Path 1', 'Path 2', 'Final URL']
     export_names = campaign_ad_group_names(planned['Група оголошень'])
+    export_names.update(skag_labels(planned))
     exported_groups = set()
     ads = []
     for (group, variant), headlines_rows in headlines_table.groupby(['Група оголошень', 'RSA'], sort=False):
@@ -1080,9 +1089,14 @@ with ads:
         else ['Семантична підгрупа'], horizontal=True,
     )
     targets = []
+    labels = {}
     if source_type == 'Групи з плану кампанії':
         names = planned['Група оголошень'].unique().tolist()
-        selected_groups = st.multiselect('Групи оголошень для генерації', names, default=names[:1])
+        labels = skag_labels(planned)
+        selected_groups = st.multiselect(
+            'Групи оголошень для генерації', names, default=names[:1],
+            format_func=lambda name: labels.get(name, name),
+        )
         for name in selected_groups:
             words = planned.loc[planned['Група оголошень'].eq(name), 'Keyword']
             cluster = plan_sheets['Сегменти'][name]
@@ -1198,7 +1212,7 @@ with ads:
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
         for name, cluster, variants in saved[1]:
-            st.subheader(name or ' / '.join(cluster))
+            st.subheader(labels.get(name, name) or ' / '.join(cluster))
             for column, (variant, rows, description_rows, error) in zip(st.columns(rsa_count), variants):
                 with column:
                     st.markdown(f'### RSA #{variant}')
@@ -1238,7 +1252,7 @@ with ads:
         readiness, ready_pairs = campaign_export_readiness(
             planned, targets, ad_sheets, rsa_count, headline_count, description_count,
         )
-        show_table(readiness)
+        show_table(readiness.assign(**{'Група оголошень': readiness['Група оголошень'].replace(labels)}))
         ready_names = {name for name, _ in ready_pairs}
         export_groups = [name for name, _, _ in targets if name in ready_names]
         if not export_groups:
@@ -1268,7 +1282,7 @@ with ads:
         group_set_id = sha256(repr(export_groups).encode()).hexdigest()
         landing_pages = st.data_editor(
             pd.DataFrame({
-                'Ad group': export_groups, 'Final URL': [''] * len(export_groups),
+                'Ad group': [labels.get(group, group) for group in export_groups], 'Final URL': [''] * len(export_groups),
                 'Path 1': [''] * len(export_groups), 'Path 2': [''] * len(export_groups),
             }),
             hide_index=True, disabled=['Ad group'],
@@ -1280,10 +1294,10 @@ with ads:
             },
         )
         destinations = {}
-        for row in landing_pages.fillna('').to_dict('records'):
+        for group, row in zip(export_groups, landing_pages.fillna('').to_dict('records')):
             url = normalize_campaign_url(row['Final URL'].strip() or common_url)
             if url:
-                destinations[row['Ad group']] = {
+                destinations[group] = {
                     'Final URL': url,
                     'Path 1': row['Path 1'].strip() or common_path_1,
                     'Path 2': row['Path 2'].strip() or common_path_2,

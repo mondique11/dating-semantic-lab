@@ -1274,41 +1274,50 @@ with ads:
         if completed < total:
             st.info('Неповні RSA можна повторно обробити кнопкою «Продовжити генерацію».')
 
-    result_tables = {'Headline': [], 'Description': []}
+    export_rows = {'Headline': [], 'Description': []}
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
+        if any(name in labels for name, _, _ in saved[1]):
+            st.caption('Тексти RSA для SKAG доступні у файлі експорту.')
         for name, cluster, variants in saved[1]:
-            st.subheader(labels.get(name, name) or ' / '.join(cluster))
-            columns = st.columns(rsa_count)
+            preview = name not in labels
+            if preview:
+                st.subheader(name or ' / '.join(cluster))
+                columns = st.columns(rsa_count)
+            metadata = {'Група оголошень': name, **dict(zip(HIERARCHY, cluster))}
             for variant, rows, description_rows, error in variants:
-                with columns[variant - 1]:
-                    st.markdown(f'### RSA #{variant}')
-                    if error:
-                        st.warning(error)
-                        continue
-                    for asset, label, assets, expected in (
-                        ('Headline', 'Заголовки', rows, headline_count),
-                        ('Description', 'Описи', description_rows, description_count),
-                    ):
-                        st.markdown(f'**{label} ({len(assets)}/{expected})**')
-                        table = pd.DataFrame(
-                            [(position, copy, len(copy)) for position, copy, *_ in assets],
-                            columns=['Позиція', asset, 'Символів'],
-                        )
-                        st.dataframe(
-                            table, height='content', hide_index=True,
-                            column_config=column_help(table.columns),
-                        )
-                        result_tables[asset].append(table.assign(**{
-                        'RSA': variant, 'Група оголошень': name, **dict(zip(HIERARCHY, cluster)),
-                    }))
+                if preview:
+                    with columns[variant - 1]:
+                        st.markdown(f'### RSA #{variant}')
+                        if error:
+                            st.warning(error)
+                if error:
+                    continue
+                for asset, label, assets, expected in (
+                    ('Headline', 'Заголовки', rows, headline_count),
+                    ('Description', 'Описи', description_rows, description_count),
+                ):
+                    records = [
+                        {'Позиція': position, asset: copy, 'Символів': len(copy),
+                         'RSA': variant, **metadata}
+                        for position, copy, *_ in assets
+                    ]
+                    export_rows[asset].extend(records)
+                    if preview:
+                        with columns[variant - 1]:
+                            st.markdown(f'**{label} ({len(assets)}/{expected})**')
+                            table = pd.DataFrame(records, columns=['Позиція', asset, 'Символів'])
+                            st.dataframe(
+                                table, height='content', hide_index=True,
+                                column_config=column_help(table.columns),
+                            )
 
-    ad_sheets = {}
-    for asset, sheet in [('Headline', 'Заголовки'), ('Description', 'Описи')]:
-        tables = result_tables[asset]
-        ad_sheets[sheet] = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(
-            columns=['Позиція', asset, 'Символів', 'RSA', 'Група оголошень', *HIERARCHY],
+    ad_sheets = {
+        sheet: pd.DataFrame(
+            export_rows[asset], columns=['Позиція', asset, 'Символів', 'RSA', 'Група оголошень', *HIERARCHY],
         )
+        for asset, sheet in [('Headline', 'Заголовки'), ('Description', 'Описи')]
+    }
     st.subheader('Експорт структури й оголошень')
     if source_type != 'Групи з плану кампанії':
         st.info('Додайте групу у вкладці «План кампанії», потім оберіть «Групи з плану кампанії» і згенеруйте RSA.')

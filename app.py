@@ -874,6 +874,7 @@ def clear_keyword_file():
     st.session_state['upload_key'] = upload_key + 1
     st.session_state['clear_keyword_file'] = True
     st.session_state.pop('headlines_result', None)
+    st.session_state.pop('ai_rsa_job', None)
 
 
 upload_column, clear_column = st.columns([5, 1], vertical_alignment='bottom')
@@ -1153,20 +1154,30 @@ with ads:
     output_context = (dataset_id, tuple(targets), mode, rules, rsa_count, headline_count, description_count)
     saved = st.session_state.get('headlines_result')
     previous = saved[1] if saved and saved[0] == output_context else []
-    completed = sum(
-        not error and len(rows) == headline_count and len(descriptions_rows) == description_count
-        for _, _, variants in previous
-        for _, rows, descriptions_rows, error in variants
-    )
+    completed_jobs = {
+        (name, cluster, variant)
+        for name, cluster, variants in previous
+        for variant, rows, descriptions_rows, error in variants
+        if not error and len(rows) == headline_count and len(descriptions_rows) == description_count
+    }
+    completed = len(completed_jobs)
     total = len(targets) * rsa_count
     batch_size = 5
-    if is_ai and total > batch_size:
-        st.caption(f'За один запуск обробляємо до {batch_size} RSA. Готові оголошення зберігаються в поточній сесії.')
+    job = st.session_state.get('ai_rsa_job')
+    if job and (job[0] != output_context or not is_ai or not api_key):
+        st.session_state.pop('ai_rsa_job', None)
+        job = None
     continuing = is_ai and bool(previous) and completed < total
-    generate = st.button(
+    clicked = st.button(
         'Продовжити генерацію' if continuing else 'Згенерувати',
-        disabled=not targets or (is_ai and not api_key) or (is_ai and completed == total),
+        disabled=bool(job) or not targets or (is_ai and not api_key) or (is_ai and completed == total),
     )
+    if clicked and is_ai:
+        pending = {(name, cluster, variant) for name, cluster, _ in targets
+                   for variant in range(1, rsa_count + 1)} - completed_jobs
+        job = (output_context, pending)
+        st.session_state['ai_rsa_job'] = job
+    generate = clicked or bool(job)
     if generate:
         loader = st.empty()
         progress = st.progress(0, text='Підготовка до генерації…') if is_ai else None
@@ -1184,9 +1195,10 @@ with ads:
             for name, cluster, keywords in targets:
                 variants = results.setdefault((name, cluster), {})
                 for variant in range(1, rsa_count + 1):
-                    old = variants.get(variant)
-                    if old and not old[3] and len(old[1]) == headline_count and len(old[2]) == description_count:
+                    item = (name, cluster, variant)
+                    if job and item not in job[1]:
                         continue
+                    old = variants.get(variant)
                     if is_ai and attempted >= batch_size:
                         break
                     attempted += 1
@@ -1242,6 +1254,8 @@ with ads:
                         [(key[0], key[1], [items[i] for i in sorted(items)])
                          for key, items in results.items() if items],
                     )
+                    if job:
+                        job[1].discard(item)
                     if not current[3] and len(current[1]) == headline_count and len(current[2]) == description_count:
                         completed += 1
                 if is_ai and attempted >= batch_size:
@@ -1250,13 +1264,15 @@ with ads:
             loader.empty()
         if progress is not None:
             progress.progress(completed / total, text=f'Готово {completed}/{total} RSA')
-            if completed < total:
-                st.info('Готові RSA збережено. Наступний запуск обробить лише відсутні або неповні оголошення.')
-                if not continuing:
-                    st.rerun()
+            if job[1]:
+                st.rerun()
+            st.session_state.pop('ai_rsa_job', None)
+            st.rerun()
 
-    if is_ai and completed and not generate:
-        st.caption(f'Готово {completed}/{total} RSA. Готові оголошення не генеруються повторно.')
+    if is_ai and previous and not generate:
+        st.caption(f'Готово {completed}/{total} RSA.')
+        if completed < total:
+            st.info('Неповні RSA можна повторно обробити кнопкою «Продовжити генерацію».')
 
     result_tables = {'Headline': [], 'Description': []}
     saved = st.session_state.get('headlines_result')

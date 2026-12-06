@@ -1151,20 +1151,53 @@ with ads:
     headline_count = headline_column.number_input('Заголовків на RSA', min_value=3, max_value=15, value=15)
     description_count = description_column.number_input('Описів на RSA', min_value=2, max_value=4, value=4)
     output_context = (dataset_id, tuple(targets), mode, rules, rsa_count, headline_count, description_count)
-    generate = st.button('Згенерувати', disabled=not targets or (is_ai and not api_key))
+    saved = st.session_state.get('headlines_result')
+    previous = saved[1] if saved and saved[0] == output_context else []
+    completed = sum(
+        not error and len(rows) == headline_count and len(descriptions_rows) == description_count
+        for _, _, variants in previous
+        for _, rows, descriptions_rows, error in variants
+    )
+    total = len(targets) * rsa_count
+    batch_size = 5
+    if is_ai and total > batch_size:
+        st.caption(f'За один запуск обробляємо до {batch_size} RSA. Готові оголошення зберігаються в поточній сесії.')
+    continuing = is_ai and bool(previous) and completed < total
+    generate = st.button(
+        'Продовжити генерацію' if continuing else 'Згенерувати',
+        disabled=not targets or (is_ai and not api_key) or (is_ai and completed == total),
+    )
     if generate:
         loader = st.empty()
-        show_rsa_loader(loader)
+        progress = st.progress(0, text='Підготовка до генерації…') if is_ai else None
+        if not is_ai:
+            show_rsa_loader(loader)
         try:
-            results = []
+            results = {
+                (name, cluster): {variant[0]: variant for variant in variants}
+                for name, cluster, variants in previous
+            } if is_ai else {}
+            attempted = 0
             if is_ai:
                 from openai import OpenAI
-                client = OpenAI(api_key=api_key, base_url=base_url,
-                                timeout=30, max_retries=0)
+                client = OpenAI(api_key=api_key, base_url=base_url, timeout=30, max_retries=0)
             for name, cluster, keywords in targets:
-                variants = []
-                used_headlines, used_descriptions = [], []
+                variants = results.setdefault((name, cluster), {})
                 for variant in range(1, rsa_count + 1):
+                    old = variants.get(variant)
+                    if old and not old[3] and len(old[1]) == headline_count and len(old[2]) == description_count:
+                        continue
+                    if is_ai and attempted >= batch_size:
+                        break
+                    attempted += 1
+                    other_ads = [item for position, item in variants.items() if position != variant]
+                    used_headlines = [row[1] for item in other_ads for row in item[1]]
+                    used_descriptions = [row[1] for item in other_ads for row in item[2]]
+                    if progress is not None:
+                        progress.progress(
+                            completed / total,
+                            text=f'Готово {completed}/{total} · {labels.get(name, name) or " / ".join(cluster)} · RSA #{variant}',
+                        )
                     try:
                         competitor = cluster[0] == 'Конкуренти'
                         if cluster[1] in EXCLUDE or (cluster[0] != 'Пошук знайомств' and not (competitor and name)):
@@ -1183,11 +1216,9 @@ with ads:
                             description_rows = descriptions(
                                 copy_theme, keywords, rules, excluded=used_descriptions, count=description_count,
                             )
-                        used_headlines.extend(row[1] for row in rows)
-                        used_descriptions.extend(row[1] for row in description_rows)
-                        variants.append((variant, rows, description_rows, ''))
+                        current = (variant, rows, description_rows, '')
                     except ValueError as error:
-                        variants.append((variant, [], [], str(error)))
+                        current = (variant, [], [], str(error))
                     except Exception as error:
                         status = getattr(error, 'status_code', None)
                         code = getattr(error, 'code', None)
@@ -1202,19 +1233,39 @@ with ads:
                             message = 'OpenAI повідомив, що у проєкті недостатньо доступної квоти. Перевірте Billing на OpenAI Platform.'
                         elif status in (400, 401, 403, 404, 429):
                             message += f' (HTTP {status})'
-                        variants.append((variant, [], [], message))
-                results.append((name, cluster, variants))
-            st.session_state['headlines_result'] = (output_context, results)
+                        current = (variant, [], [], message)
+                    if old and (old[1] or old[2]) and current[3]:
+                        current = old
+                    variants[variant] = current
+                    st.session_state['headlines_result'] = (
+                        output_context,
+                        [(key[0], key[1], [items[i] for i in sorted(items)])
+                         for key, items in results.items() if items],
+                    )
+                    if not current[3] and len(current[1]) == headline_count and len(current[2]) == description_count:
+                        completed += 1
+                if is_ai and attempted >= batch_size:
+                    break
         finally:
             loader.empty()
+        if progress is not None:
+            progress.progress(completed / total, text=f'Готово {completed}/{total} RSA')
+            if completed < total:
+                st.info('Готові RSA збережено. Наступний запуск обробить лише відсутні або неповні оголошення.')
+                if not continuing:
+                    st.rerun()
+
+    if is_ai and completed and not generate:
+        st.caption(f'Готово {completed}/{total} RSA. Готові оголошення не генеруються повторно.')
 
     result_tables = {'Headline': [], 'Description': []}
     saved = st.session_state.get('headlines_result')
     if saved and saved[0] == output_context:
         for name, cluster, variants in saved[1]:
             st.subheader(labels.get(name, name) or ' / '.join(cluster))
-            for column, (variant, rows, description_rows, error) in zip(st.columns(rsa_count), variants):
-                with column:
+            columns = st.columns(rsa_count)
+            for variant, rows, description_rows, error in variants:
+                with columns[variant - 1]:
                     st.markdown(f'### RSA #{variant}')
                     if error:
                         st.warning(error)

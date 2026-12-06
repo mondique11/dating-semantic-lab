@@ -219,9 +219,16 @@ def campaign_plan(data, groups, dataset_id):
             ).strip()
             campaign_by_group[path] = campaign_override or campaign
 
+    grouped_as_skag = st.multiselect(
+        'Семантичні групи для SKAG', selected, format_func=' / '.join,
+        key=f'campaign-skag-{dataset_id}',
+        help='Для кожного ключового слова у вибраній семантичній групі створюється окрема група оголошень.',
+    )
+
     by_path = data[data['Інтент'].isin(CAMPAIGN_INTENTS)].groupby(['Група', 'Підгрупа'], sort=False)
     keyword_sets = []
     planned_groups = []
+    clusters = {}
     match_options = ['Exact', 'Phrase', 'Broad']
     legacy_types = st.session_state.get(f'campaign-match-types-{dataset_id}', {})
     group_types = st.session_state.setdefault(f'campaign-group-match-types-{dataset_id}', {})
@@ -281,20 +288,27 @@ def campaign_plan(data, groups, dataset_id):
         else:
             rationale += ' Перевірте, чи можна відповісти на ці запити одним оголошенням.'
         assigned_campaign = campaign_by_group[(group, subgroup)]
-        planned_groups.append({
-            'Кампанія': assigned_campaign,
-            'Група оголошень': name,
-            'Ключі': len(included),
-            'Попит': volume,
-            'Score підгрупи': stats['Score'],
-            'Гіпотеза': rationale,
-        })
-        keyword_sets.append(included[['Keyword', V]].assign(
+        keyword_rows = included[['Keyword', V]].assign(
             Кампанія=assigned_campaign, **{
                 'Група оголошень': name,
                 'Criterion Type': criterion_types((group, subgroup), included['Keyword']),
             },
-        ))
+        )
+        if (group, subgroup) in grouped_as_skag:
+            keyword_rows = keyword_rows.loc[~keyword_rows['Keyword'].str.strip().str.casefold().duplicated()].copy()
+            keyword_rows['Група оголошень'] = name + ' / ' + keyword_rows['Keyword']
+            rationale = 'SKAG: окреме оголошення для одного ключового слова.'
+        keyword_sets.append(keyword_rows)
+        for ad_group, group_rows in keyword_rows.groupby('Група оголошень', sort=False):
+            clusters[ad_group] = (stats['Інтент'], group, subgroup)
+            planned_groups.append({
+                'Кампанія': assigned_campaign,
+                'Група оголошень': ad_group,
+                'Ключі': len(group_rows),
+                'Попит': group_rows[V].sum(),
+                'Score підгрупи': stats['Score'],
+                'Гіпотеза': rationale,
+            })
 
     if not planned_groups:
         st.info('Додайте хоча б один ключ до плану.')
@@ -306,7 +320,7 @@ def campaign_plan(data, groups, dataset_id):
     show_table(overview.round(2))
     st.markdown('**Ключові слова для запуску**')
     show_table(keywords)
-    return {'План кампанії': overview, 'Ключі кампанії': keywords}
+    return {'План кампанії': overview, 'Ключі кампанії': keywords, 'Сегменти': clusters}
 
 
 def campaign_export_readiness(planned, targets, ad_sheets, rsa_count, headline_count, description_count):
@@ -354,12 +368,16 @@ def campaign_ad_group_names(groups):
     }
     names, used = {}, set()
     for group in sorted(set(groups)):
-        theme, _, subgroup = group.partition(' / ')
+        theme, _, detail = group.partition(' / ')
+        subgroup, _, keyword = detail.partition(' / ')
         theme_words = re.findall(r'[A-Za-z0-9]+', theme)
         subgroup_words = re.findall(r'[A-Za-z0-9]+', subgroup)
         prefix = themes.get(theme) or ''.join(word[0].upper() for word in theme_words) or 'Group'
         suffix = subgroups.get(subgroup) or ''.join(word.title() for word in subgroup_words) or 'General'
         base = f'{prefix}_{suffix}'
+        if keyword:
+            keyword_suffix = '_'.join(re.findall(r'[A-Za-z0-9]+', keyword)) or 'Keyword'
+            base = f'{base}_{keyword_suffix}'
         name = base
         number = 2
         while name.casefold() in used:
@@ -1067,12 +1085,8 @@ with ads:
         selected_groups = st.multiselect('Групи оголошень для генерації', names, default=names[:1])
         for name in selected_groups:
             words = planned.loc[planned['Група оголошень'].eq(name), 'Keyword']
-            group_names = data['Група'] + ' / ' + data['Підгрупа']
-            selected_data = data.loc[
-                data['Інтент'].isin(CAMPAIGN_INTENTS) & group_names.eq(name) & data['Keyword'].isin(words)
-            ].sort_values(V, ascending=False)
-            cluster = tuple(selected_data[HIERARCHY].iloc[0])
-            targets.append((name, cluster, tuple(selected_data['Keyword'])))
+            cluster = plan_sheets['Сегменти'][name]
+            targets.append((name, cluster, tuple(words)))
     else:
         options = list(data[HIERARCHY].drop_duplicates().itertuples(index=False, name=None))
         cluster = st.selectbox('Семантична підгрупа', options, format_func=' / '.join)

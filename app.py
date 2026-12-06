@@ -208,6 +208,17 @@ def campaign_plan(data, groups, dataset_id):
         st.info('Вкажіть назву кампанії та виберіть групи оголошень.')
         return {}
 
+    campaign_by_group = {}
+    with st.expander('Розподіл груп між кампаніями'):
+        st.caption('Залиште поле порожнім для основної кампанії. Вкажіть однакову назву для груп, які мають бути в іншій спільній кампанії.')
+        for path in selected:
+            group_id = sha256(repr(path).encode()).hexdigest()
+            campaign_override = st.text_input(
+                ' / '.join(path), placeholder=campaign,
+                key=f'campaign-for-group-{dataset_id}-{group_id}',
+            ).strip()
+            campaign_by_group[path] = campaign_override or campaign
+
     by_path = data[data['Інтент'].isin(CAMPAIGN_INTENTS)].groupby(['Група', 'Підгрупа'], sort=False)
     keyword_sets = []
     planned_groups = []
@@ -269,8 +280,9 @@ def campaign_plan(data, groups, dataset_id):
             rationale += ' У плані один ключ. Перевірте, чи достатньо попиту для окремої групи.'
         else:
             rationale += ' Перевірте, чи можна відповісти на ці запити одним оголошенням.'
+        assigned_campaign = campaign_by_group[(group, subgroup)]
         planned_groups.append({
-            'Кампанія': campaign,
+            'Кампанія': assigned_campaign,
             'Група оголошень': name,
             'Ключі': len(included),
             'Попит': volume,
@@ -278,7 +290,7 @@ def campaign_plan(data, groups, dataset_id):
             'Гіпотеза': rationale,
         })
         keyword_sets.append(included[['Keyword', V]].assign(
-            Кампанія=campaign, **{
+            Кампанія=assigned_campaign, **{
                 'Група оголошень': name,
                 'Criterion Type': criterion_types((group, subgroup), included['Keyword']),
             },

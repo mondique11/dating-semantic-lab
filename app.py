@@ -974,14 +974,46 @@ with st.sidebar:
 overview, editing, analysis, campaign_tab, ads, negatives_tab = st.tabs(
     ['Огляд', 'Редагування груп', 'Аналітика', 'План кампанії', 'Заголовки', 'Нерелевантні запити'],
 )
+def save_group_editor(editor_key, edits_key, exclusion_key, keywords, editable):
+    rows = st.session_state[editor_key]['edited_rows']
+    assignments = st.session_state.setdefault(edits_key, {})
+    negatives = st.session_state.setdefault(exclusion_key, set())
+    for index, row in rows.items():
+        changes = {label: row[label] for label in editable if label in row}
+        if changes:
+            assignments.setdefault(index, {}).update(changes)
+        if 'До мінус-слів' in row:
+            if row['До мінус-слів']:
+                negatives.add(keywords[index])
+            else:
+                negatives.discard(keywords[index])
+
+
+exclusion_key = f'demand-negative-keywords-{dataset_id}'
+manual_negatives = st.session_state.get(exclusion_key, set())
+
 with editing:
-    st.caption('Зміни діють у поточній сесії та потрапляють до Excel. Щоб виключити запит, виберіть інтент «На перевірку або виключення».')
+    st.caption('Зміни діють у поточній сесії. Прапорець «До мінус-слів» виключає ключ з аналітики й плану кампанії.')
     editable = [*HIERARCHY, 'Ціновий інтент']
+    edits_key = f'group-edits-{dataset_id}'
+    original_columns = original[['Keyword', *editable]].copy()
+    saved_edits = st.session_state.get(edits_key, {})
+    for position, changes in saved_edits.items():
+        for label, value in changes.items():
+            original_columns.at[position, label] = value
+    editor_revision = sha256(repr(sorted(manual_negatives)).encode()).hexdigest()
+    editor_key = f'group-editor-{dataset_id}-{editor_revision}'
     assignments = st.data_editor(
-        original[['Keyword', *editable]], disabled=['Keyword'], hide_index=True,
-        key=f'editor-{dataset_id}',
+        original_columns.assign(**{'До мінус-слів': original['Keyword'].isin(manual_negatives)}),
+        disabled=['Keyword'], hide_index=True, key=editor_key,
+        column_order=['Keyword', 'До мінус-слів', *editable],
+        on_change=save_group_editor,
+        args=(editor_key, edits_key, exclusion_key, tuple(original['Keyword']), editable),
         column_config={
             **column_help(['Keyword', *editable]),
+            'До мінус-слів': st.column_config.CheckboxColumn(
+                help='Позначте для ручного виключення або зніміть позначку, щоб його скасувати.',
+            ),
             'Інтент': st.column_config.SelectboxColumn(
                 help=COLUMN_HELP['Інтент'],
                 options=sorted(set(original['Інтент']) | {
@@ -998,9 +1030,6 @@ with editing:
     for label in editable:
         values = assignments[label].astype('string').str.strip()
         data[label] = values.mask(values.eq('')).fillna(original[label])
-
-exclusion_key = f'demand-negative-keywords-{dataset_id}'
-manual_negatives = st.session_state.get(exclusion_key, set())
 
 auto_excluded = data['Інтент'].eq('На перевірку або виключення')
 manual_excluded = data['Keyword'].isin(manual_negatives)
